@@ -1,6 +1,7 @@
 const COLORS = ["#5977b5", "#52a886", "#e2aa55", "#8d78bd", "#de7e83", "#56a7b4", "#71849e", "#9bb478"];
 const EXCLUDED_ALLOCATION_ASSETS = new Set(["blatam", "binome t-bill"]);
 const LIQUIDITY_TARGET_SYMBOL = "__LIQUIDITY__";
+const MAX_MONTHLY_HISTORY_LABEL = "10 años";
 const moneyFormatter = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const numberFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 4 });
 const percentageFormatter = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -14,7 +15,9 @@ const elements = {
 	homeNav: document.querySelector("#home-nav"),
 	portfolioNav: document.querySelector("#portfolio-nav"),
 	targetsNav: document.querySelector("#targets-nav"),
+	performanceNav: document.querySelector("#performance-nav"),
 	allocationTargetView: document.querySelector("#allocation-target-view"),
+	performanceView: document.querySelector("#performance-view"),
 	pageEyebrow: document.querySelector("#page-eyebrow"),
 	pageTitle: document.querySelector("#page-title"),
 	pageSubtitle: document.querySelector("#page-subtitle"),
@@ -48,6 +51,28 @@ const elements = {
 	allocationTargetsBody: document.querySelector("#allocation-targets-body"),
 	targetPortfolioValue: document.querySelector("#target-portfolio-value"),
 	targetPercentTotal: document.querySelector("#target-percent-total"),
+	targetPercentRemaining: document.querySelector("#target-percent-remaining"),
+	targetPercentRemainingLabel: document.querySelector("#target-percent-remaining-label"),
+	performancePeriodTag: document.querySelector("#performance-period-tag"),
+	performanceStatus: document.querySelector("#performance-status"),
+	performancePeriodSelect: document.querySelector("#performance-period-select"),
+	performanceYearLabel: document.querySelector("#performance-year-label"),
+	performanceYearSelect: document.querySelector("#performance-year-select"),
+	monthlyPerformanceChart: document.querySelector("#monthly-performance-chart"),
+	transactionForm: document.querySelector("#transaction-form"),
+	transactionKind: document.querySelector("#transaction-kind"),
+	transactionDate: document.querySelector("#transaction-date"),
+	transactionSymbolInput: document.querySelector("#transaction-symbol-input"),
+	transactionSymbolSelect: document.querySelector("#transaction-symbol-select"),
+	transactionInstrumentLabel: document.querySelector("#transaction-instrument-label"),
+	transactionInstrumentType: document.querySelector("#transaction-instrument-type"),
+	transactionCurrencyNote: document.querySelector("#transaction-currency-note"),
+	transactionQuantity: document.querySelector("#transaction-quantity"),
+	transactionUnitPrice: document.querySelector("#transaction-unit-price"),
+	transactionTargetField: document.querySelector("#transaction-target-field"),
+	transactionTargetPrice: document.querySelector("#transaction-target-price"),
+	transactionSubmit: document.querySelector("#transaction-submit"),
+	transactionStatus: document.querySelector("#transaction-status"),
 	targetStatus: document.querySelector("#target-status"),
 	saveTargets: document.querySelector("#save-targets-button"),
 	calculateTargets: document.querySelector("#calculate-targets-button"),
@@ -74,6 +99,9 @@ let allocationPortfolioAssets = [];
 let allocationPortfolioLiquidity = [];
 const allocationQuoteCache = new Map();
 let targetQuoteRequestSequence = 0;
+let monthlyPerformanceLoaded = false;
+let monthlyPerformanceRequestId = 0;
+let monthlyPerformancePayload = null;
 
 function parseNumber(value) {
 	if (typeof value === "number") return Number.isFinite(value) ? value : 0;
@@ -156,16 +184,21 @@ function showScreen(screen) {
 function setDashboardView(view, scroll = true) {
 	const isHome = view === "home";
 	const isPortfolio = view === "portfolio";
+	const isTargets = view === "targets";
+	const isPerformance = view === "performance";
 	elements.homeView.hidden = !isHome;
 	elements.portfolioView.hidden = !isPortfolio;
-	elements.allocationTargetView.hidden = view !== "targets";
+	elements.allocationTargetView.hidden = !isTargets;
+	elements.performanceView.hidden = !isPerformance;
 	elements.homeNav.classList.toggle("active", isHome);
 	elements.portfolioNav.classList.toggle("active", isPortfolio);
-	elements.targetsNav.classList.toggle("active", view === "targets");
+	elements.targetsNav.classList.toggle("active", isTargets);
+	elements.performanceNav.classList.toggle("active", isPerformance);
 	if (isHome) {
 		elements.homeNav.setAttribute("aria-current", "page");
 		elements.portfolioNav.removeAttribute("aria-current");
 		elements.targetsNav.removeAttribute("aria-current");
+		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "TU RESUMEN FINANCIERO";
 		elements.pageTitle.textContent = "Inicio";
 		elements.pageSubtitle.textContent = "Una mirada clara a tus inversiones y su evolución.";
@@ -173,16 +206,26 @@ function setDashboardView(view, scroll = true) {
 		elements.portfolioNav.setAttribute("aria-current", "page");
 		elements.homeNav.removeAttribute("aria-current");
 		elements.targetsNav.removeAttribute("aria-current");
+		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "TUS POSICIONES";
 		elements.pageTitle.textContent = "Mi cartera";
 		elements.pageSubtitle.textContent = "Posiciones abiertas, liquidez y operaciones realizadas.";
-	} else {
+	} else if (isTargets) {
 		elements.targetsNav.setAttribute("aria-current", "page");
 		elements.homeNav.removeAttribute("aria-current");
 		elements.portfolioNav.removeAttribute("aria-current");
+		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "REBALANCEO INFORMATIVO";
 		elements.pageTitle.textContent = "Composición objetivo";
 		elements.pageSubtitle.textContent = "Compará tu distribución actual con la que querés alcanzar.";
+	} else {
+		elements.performanceNav.setAttribute("aria-current", "page");
+		elements.homeNav.removeAttribute("aria-current");
+		elements.portfolioNav.removeAttribute("aria-current");
+		elements.targetsNav.removeAttribute("aria-current");
+		elements.pageEyebrow.textContent = "EVOLUCIÓN MENSUAL";
+		elements.pageTitle.textContent = "Rendimiento mensual";
+		elements.pageSubtitle.textContent = "Compará el desempeño de tus posiciones con el S&P 500.";
 	}
 	if (scroll) window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -331,11 +374,11 @@ function renderPriceTargetAlerts(assets) {
 }
 
 function renderAllocation(assets, liquidity) {
-	const allocationAssets = [
-		...assets.filter((asset) => !isExcludedFromAllocation(asset)),
-		...liquidity.filter((item) => item.inAllocation),
-	];
-	const total = allocationAssets.reduce((sum, asset) => sum + Math.max(asset.currentValueUsd, 0), 0);
+	const { rows: allocationAssets, totalUsd: total } = window.getAllocationSnapshot(
+		assets,
+		liquidity,
+		[...EXCLUDED_ALLOCATION_ASSETS],
+	);
 	const sorted = [...allocationAssets].sort((a, b) => b.currentValueUsd - a.currentValueUsd);
 	const visible = sorted.slice(0, 10);
 	if (sorted.length > 10) {
@@ -395,7 +438,10 @@ function hasValidAllocationTargetTotal() {
 function updateAllocationTargetControls(message = "", isError = false) {
 	const total = getAllocationTargetTotal();
 	const valid = hasValidAllocationTargetTotal();
+	const difference = 100 - total;
 	elements.targetPercentTotal.textContent = formatPercent(total);
+	elements.targetPercentRemainingLabel.textContent = difference >= 0 ? "Te falta para completar" : "Te pasaste por";
+	elements.targetPercentRemaining.textContent = formatPercent(Math.abs(difference));
 	elements.saveTargets.disabled = !valid;
 	const rowsMissingQuotes = allocationRows.filter((row) => row.instrumentType !== "LIQUIDITY" && !row.quote);
 	elements.calculateTargets.disabled = !valid || allocationTotalUsd <= 0 || rowsMissingQuotes.length > 0;
@@ -437,14 +483,17 @@ async function fetchAllocationTargetQuote(symbol, instrumentType) {
 	});
 }
 
-async function renderAllocationTargets(assets, liquidity, currentMep) {
+async function renderAllocationTargets(assets, liquidity, currentMep, refreshQuotes = false) {
 	allocationPortfolioAssets = assets;
 	allocationPortfolioLiquidity = liquidity;
 	allocationMep = currentMep;
 	const targetAssets = assets
 		.filter((asset) => !asset.isFci && !isExcludedFromAllocation(asset))
 		.sort((a, b) => a.symbol.localeCompare(b.symbol, "es"));
-	const currentCashUsd = liquidity.reduce((sum, item) => sum + Math.max(item.currentValueUsd, 0), 0);
+	const currentAllocation = window.getAllocationSnapshot(assets, liquidity, [...EXCLUDED_ALLOCATION_ASSETS]);
+	const currentCashUsd = currentAllocation.rows
+		.filter((row) => row.isLiquidity)
+		.reduce((sum, row) => sum + row.currentValueUsd, 0);
 	const savedTargetsBySymbol = new Map(allocationTargets.map((target) => [target.symbol.toUpperCase(), target]));
 	const heldSymbols = new Set(targetAssets.map((asset) => asset.symbol.toUpperCase()));
 	allocationRows = [
@@ -467,7 +516,7 @@ async function renderAllocationTargets(assets, liquidity, currentMep) {
 				instrumentType: target.instrumentType || "CEDEAR",
 				currentValueUsd: 0,
 				asset: null,
-				quote: allocationQuoteCache.get(getAllocationQuoteKey(target.symbol.toUpperCase(), target.instrumentType || "CEDEAR")) || null,
+				quote: refreshQuotes ? null : allocationQuoteCache.get(getAllocationQuoteKey(target.symbol.toUpperCase(), target.instrumentType || "CEDEAR")) || null,
 				quoteError: "",
 			})),
 		{
@@ -479,7 +528,7 @@ async function renderAllocationTargets(assets, liquidity, currentMep) {
 			quote: null,
 		},
 	];
-	allocationTotalUsd = allocationRows.reduce((sum, row) => sum + row.currentValueUsd, 0);
+	allocationTotalUsd = currentAllocation.totalUsd;
 	allocationMep = currentMep;
 	elements.targetPortfolioValue.textContent = formatUSD(allocationTotalUsd);
 	elements.allocationTargetsBody.innerHTML = allocationRows.map((row) => {
@@ -515,7 +564,12 @@ async function renderAllocationTargets(assets, liquidity, currentMep) {
 		const resultCell = elements.allocationTargetsBody.querySelector(`[data-allocation-row="${CSS.escape(row.symbol)}"] .target-result`);
 		if (resultCell) resultCell.textContent = row.quoteError || "Cotización lista";
 	}
-	updateAllocationTargetControls();
+	const allQuotesAvailable = allocationRows.every((row) => row.instrumentType === "LIQUIDITY" || row.quote);
+	if (hasValidAllocationTargetTotal() && allQuotesAvailable && allocationTotalUsd > 0) {
+		calculateAllocationTargets();
+	} else {
+		updateAllocationTargetControls();
+	}
 }
 
 function calculateAllocationTargets() {
@@ -619,6 +673,145 @@ function calculateAllocationTargets() {
 	updateAllocationTargetControls("Estimación informativa calculada con las cotizaciones actuales.");
 }
 
+function formatMonth(month) {
+	const date = new Date(`${month}-01T12:00:00`);
+	return date.toLocaleDateString("es-AR", { month: "short", year: "numeric" });
+}
+
+function getChartDomain(values) {
+	const finiteValues = values.filter(Number.isFinite);
+	const minValue = Math.min(0, ...finiteValues);
+	const maxValue = Math.max(0, ...finiteValues);
+	const padding = Math.max((maxValue - minValue) * 0.1, 2);
+	return {
+		min: Math.floor((minValue - padding) / 5) * 5,
+		max: Math.ceil((maxValue + padding) / 5) * 5,
+	};
+}
+
+function renderChartEmpty(svg, message) {
+	svg.innerHTML = `<text x="480" y="170" text-anchor="middle">${escapeHtml(message)}</text>`;
+}
+
+function formatMonthAxis(month) {
+	const date = new Date(`${month}-01T12:00:00`);
+	return date.toLocaleDateString("es-AR", { month: "short" }).replace(".", "");
+}
+
+function renderPerformanceChart(months) {
+	const svg = elements.monthlyPerformanceChart;
+	const period = elements.performancePeriodSelect.value;
+	const selectedYear = elements.performanceYearSelect.value;
+	const windowMonths = window.getPerformanceWindow(months, period, selectedYear);
+	if (!windowMonths.length) {
+		renderChartEmpty(svg, "Todavía no hay meses disponibles para este período.");
+		elements.performancePeriodTag.textContent = "Sin datos";
+		elements.performanceStatus.textContent = "Probá con otro período o cargá operaciones en Compras y Ventas.";
+		return;
+	}
+
+	const width = 960;
+	const height = 360;
+	const left = 72;
+	const right = 24;
+	const top = 22;
+	const bottom = 54;
+	const plotWidth = width - left - right;
+	const plotHeight = height - top - bottom;
+	const values = windowMonths.flatMap((month) => [month.portfolioWindowPct, month.benchmarkWindowPct]);
+	const domain = getChartDomain([0, ...values]);
+	const yFor = (value) => top + ((domain.max - value) / (domain.max - domain.min)) * plotHeight;
+	const xFor = (index) => left + (index / windowMonths.length) * plotWidth;
+	const ticks = Array.from({ length: 5 }, (_, index) => domain.min + ((domain.max - domain.min) * index) / 4);
+	const grid = ticks.map((value) => {
+		const y = yFor(value);
+		const lineClass = Math.abs(value) < 0.0001 ? "chart-zero-line" : "chart-grid-line";
+		return `<line class="${lineClass}" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text x="${left - 10}" y="${y + 4}" text-anchor="end">${formatPercent(value)}</text>`;
+	}).join("");
+	const portfolioValues = [0, ...windowMonths.map((month) => month.portfolioWindowPct)];
+	const benchmarkValues = [0, ...windowMonths.map((month) => month.benchmarkWindowPct)];
+	const portfolioPoints = portfolioValues.map((value, index) => `${xFor(index)},${yFor(value)}`).join(" ");
+	const benchmarkPoints = benchmarkValues.map((value, index) => `${xFor(index)},${yFor(value)}`).join(" ");
+	const monthPoints = windowMonths.map((month, index) => {
+		const x = xFor(index + 1);
+		const portfolioY = yFor(month.portfolioWindowPct);
+		const benchmarkY = yFor(month.benchmarkWindowPct);
+		const label = formatMonth(month.month);
+		return `<circle class="portfolio-point" cx="${x}" cy="${portfolioY}" r="4"><title>${escapeHtml(label)} · Tu cartera: ${formatPercent(month.portfolioWindowPct)}</title></circle>
+			<circle class="benchmark-point" cx="${x}" cy="${benchmarkY}" r="4"><title>${escapeHtml(label)} · S&amp;P 500: ${formatPercent(month.benchmarkWindowPct)}</title></circle>
+			<text class="chart-month-label" x="${x}" y="${height - 18}" text-anchor="middle">${escapeHtml(formatMonthAxis(month.month))}</text>`;
+	}).join("");
+	const rangeStart = formatMonth(windowMonths[0].month);
+	const rangeEnd = formatMonth(windowMonths[windowMonths.length - 1].month);
+	const chartTitle = period === "year" ? selectedYear : `${rangeStart} – ${rangeEnd}`;
+	elements.performancePeriodTag.textContent = chartTitle;
+	elements.performanceStatus.classList.remove("error");
+	const missingSymbols = monthlyPerformancePayload.incompleteSymbols || [];
+	const fallbackSymbols = monthlyPerformancePayload.underlyingFallbackSymbols || [];
+	const historyNote = monthlyPerformancePayload.incompleteHistory
+		? ` Se omitieron fechas sin cotización${missingSymbols.length ? ` de ${missingSymbols.join(", ")}` : ""}.`
+		: "";
+	const fallbackNote = fallbackSymbols.length
+		? ` Se usó el histórico de la acción subyacente para ${fallbackSymbols.join(", ")} porque Yahoo Finance no ofreció suficiente histórico del CEDEAR.`
+		: "";
+	elements.performanceStatus.textContent = `En este período: tu cartera ${formatPercent(windowMonths.at(-1).portfolioWindowPct)} · S&P 500 ${formatPercent(windowMonths.at(-1).benchmarkWindowPct)}.${historyNote}${fallbackNote}${monthlyPerformancePayload.truncatedHistory ? ` El histórico está limitado a ${MAX_MONTHLY_HISTORY_LABEL}.` : ""}`;
+	svg.innerHTML = `${grid}
+		<line class="chart-zero-line" x1="${left}" y1="${yFor(0)}" x2="${width - right}" y2="${yFor(0)}"></line>
+		<polyline class="portfolio-line" points="${portfolioPoints}"></polyline>
+		<polyline class="benchmark-line" points="${benchmarkPoints}"></polyline>
+		<circle class="portfolio-point" cx="${xFor(0)}" cy="${yFor(0)}" r="4"><title>Inicio del período: 0%</title></circle>
+		<circle class="benchmark-point" cx="${xFor(0)}" cy="${yFor(0)}" r="4"><title>Inicio del período: 0%</title></circle>
+		<text class="chart-month-label" x="${xFor(0)}" y="${height - 18}" text-anchor="middle">Inicio</text>${monthPoints}`;
+}
+
+function renderMonthlyPerformance(payload) {
+	monthlyPerformancePayload = payload;
+	const months = payload.months || [];
+	const years = [...new Set(months.map((month) => month.month.slice(0, 4)))].sort();
+	const previousYear = elements.performanceYearSelect.value;
+	elements.performanceYearSelect.innerHTML = years.map((year) => `<option value="${year}">${year}</option>`).join("");
+	elements.performanceYearSelect.value = years.includes(previousYear) ? previousYear : years.at(-1) || "";
+	elements.performancePeriodSelect.disabled = !months.length;
+	elements.performanceYearSelect.disabled = !years.length;
+	elements.performanceYearLabel.hidden = elements.performancePeriodSelect.value !== "year";
+	if (!months.length) {
+		elements.performancePeriodTag.textContent = "Sin períodos";
+		elements.performanceStatus.classList.remove("error");
+		elements.performanceStatus.textContent = "Todavía no hay meses con posiciones para comparar. Cargá operaciones en Compras y Ventas.";
+		renderChartEmpty(elements.monthlyPerformanceChart, "Todavía no hay meses con posiciones para comparar.");
+		return;
+	}
+	renderPerformanceChart(months);
+}
+
+elements.performancePeriodSelect.addEventListener("change", () => {
+	elements.performanceYearLabel.hidden = elements.performancePeriodSelect.value !== "year";
+	if (monthlyPerformancePayload) renderMonthlyPerformance(monthlyPerformancePayload);
+});
+elements.performanceYearSelect.addEventListener("change", () => {
+	if (monthlyPerformancePayload) renderMonthlyPerformance(monthlyPerformancePayload);
+});
+
+async function loadMonthlyPerformance(force = false) {
+	if (monthlyPerformanceLoaded && !force) return;
+	const requestId = ++monthlyPerformanceRequestId;
+	elements.performanceStatus.classList.remove("error");
+	elements.performanceStatus.textContent = "Consultando cotizaciones históricas…";
+	renderChartEmpty(elements.monthlyPerformanceChart, "Cargando histórico…");
+	try {
+		const payload = await requestJson("/api/monthly-performance");
+		if (requestId !== monthlyPerformanceRequestId) return;
+		renderMonthlyPerformance(payload);
+		monthlyPerformanceLoaded = true;
+	} catch (error) {
+		if (requestId !== monthlyPerformanceRequestId) return;
+		elements.performancePeriodTag.textContent = "No disponible";
+		elements.performanceStatus.textContent = error.message;
+		elements.performanceStatus.classList.add("error");
+		renderChartEmpty(elements.monthlyPerformanceChart, "No se pudo cargar el histórico.");
+	}
+}
+
 function renderPositions(assets, liquidity) {
 	const totalCurrent = assets
 		.filter((asset) => !isExcludedFromAllocation(asset))
@@ -705,11 +898,59 @@ function renderSales(sales) {
 		: '<tr><td colspan="8" class="empty-state">No hay operaciones cerradas registradas en la pestaña Ventas.</td></tr>';
 }
 
+function renderTransactionForm(assets) {
+	const saleAssets = assets
+		.filter((asset) => !asset.isFci && asset.quantity > 0)
+		.sort((a, b) => a.symbol.localeCompare(b.symbol, "es"));
+	elements.transactionSymbolSelect.innerHTML = saleAssets.map((asset) =>
+		`<option value="${escapeHtml(asset.symbol)}" data-instrument-type="${escapeHtml(asset.type)}" data-quantity="${asset.quantity}">${escapeHtml(asset.symbol)} · ${numberFormatter.format(asset.quantity)} un. disponibles</option>`,
+	).join("");
+	if (!saleAssets.length) {
+		elements.transactionSymbolSelect.innerHTML = '<option value="">No hay posiciones para vender</option>';
+	}
+	updateTransactionFormFields();
+}
+
+function updateTransactionFormFields() {
+	const isSale = elements.transactionKind.value === "sell";
+	elements.transactionSymbolInput.hidden = isSale;
+	elements.transactionSymbolInput.required = !isSale;
+	elements.transactionSymbolInput.disabled = isSale;
+	elements.transactionSymbolSelect.hidden = !isSale;
+	elements.transactionSymbolSelect.disabled = !isSale || !elements.transactionSymbolSelect.options.length || !elements.transactionSymbolSelect.options[0].value;
+	elements.transactionInstrumentLabel.hidden = isSale;
+	elements.transactionInstrumentType.hidden = isSale;
+	elements.transactionTargetField.hidden = isSale;
+	elements.transactionTargetPrice.disabled = isSale;
+	elements.transactionTargetPrice.required = false;
+	if (isSale) {
+		const selectedOption = elements.transactionSymbolSelect.selectedOptions[0];
+		const isCedear = normalizeHeader(selectedOption?.dataset.instrumentType).includes("cedear");
+		elements.transactionQuantity.max = selectedOption?.dataset.quantity || "";
+		elements.transactionCurrencyNote.textContent = `Precio unitario en ${isCedear ? "ARS" : "USD"} · el tipo y el MEP se completan automáticamente.`;
+		return;
+	}
+	elements.transactionQuantity.removeAttribute("max");
+	const isCedear = elements.transactionInstrumentType.value === "CEDEAR";
+	elements.transactionCurrencyNote.textContent = `Precio unitario en ${isCedear ? "ARS" : "USD"} · el MEP se completa automáticamente según la fecha.`;
+}
+
+function setTransactionStatus(message, isError = false) {
+	elements.transactionStatus.textContent = message;
+	elements.transactionStatus.classList.toggle("error", isError);
+}
+
+function getLocalDateInputValue() {
+	const now = new Date();
+	now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+	return now.toISOString().slice(0, 10);
+}
+
 async function loadPortfolio() {
 	elements.refresh.disabled = true;
 	elements.refresh.innerHTML = "⟳ Actualizando…";
 	elements.notice.classList.add("hidden");
-		elements.updated.textContent = "Leyendo datos de Drive…";
+	elements.updated.textContent = "Leyendo datos de Drive…";
 
 	try {
 		const response = await fetch("/api/portfolio", { cache: "no-store" });
@@ -720,6 +961,8 @@ async function loadPortfolio() {
 		const sales = payload.sales || [];
 		const liquidity = payload.liquidity || [];
 		const companyShares = payload.companyShares || [];
+		const portfolioWarnings = Array.isArray(payload.warnings) ? payload.warnings : [];
+		monthlyPerformanceLoaded = false;
 		const targetPayload = await requestJson("/api/allocation-targets");
 		allocationTargets = targetPayload.targets || [];
 		const hasSalesSheet = payload.hasSalesSheet !== false;
@@ -728,17 +971,24 @@ async function loadPortfolio() {
 		elements.companyPanel.hidden = payload.hasCompanySheet === false;
 		renderSummary(assets, sales, liquidity, companyShares);
 		renderAllocation(assets, liquidity);
-		renderAllocationTargets(assets, liquidity, payload.currentMep);
+		await renderAllocationTargets(assets, liquidity, payload.currentMep, true);
 		renderPositions(assets, liquidity);
 		renderLiquidity(liquidity);
 		renderCompanyShares(companyShares);
 		renderSales(sales);
+		renderTransactionForm(assets);
+		if (portfolioWarnings.length) {
+			elements.notice.textContent = portfolioWarnings.join(" ");
+			elements.notice.classList.remove("hidden");
+		}
 		const quoteDate = payload.quoteUpdatedAt ? new Date(`${payload.quoteUpdatedAt}T12:00:00`).toLocaleDateString("es-AR") : "sin fecha";
 		elements.updated.textContent = `Actualizado ${new Date(payload.updatedAt).toLocaleString("es-AR", { dateStyle: "medium", timeStyle: "short" })} · cotizaciones ${quoteDate} · MEP ${moneyFormatter.format(payload.currentMep)}`;
+		if (!elements.performanceView.hidden) await loadMonthlyPerformance(true);
 	} catch (error) {
 		elements.updated.textContent = "No se pudieron actualizar los datos";
-		elements.notice.textContent = error.message;
+		elements.notice.textContent = `${error.message} Los datos de la cartera y los pesos pueden estar desactualizados.`;
 		elements.notice.classList.remove("hidden");
+		renderTransactionForm([]);
 		elements.positionsBody.innerHTML = '<tr><td colspan="5" class="empty-state">No hay datos conectados todavía.</td></tr>';
 		elements.liquidityBody.innerHTML = '<tr><td colspan="6" class="empty-state">No hay datos conectados todavía.</td></tr>';
 		elements.companyBody.innerHTML = '<tr><td colspan="6" class="empty-state">No hay datos conectados todavía.</td></tr>';
@@ -752,7 +1002,56 @@ async function loadPortfolio() {
 elements.refresh.addEventListener("click", loadPortfolio);
 elements.homeNav.addEventListener("click", () => setDashboardView("home"));
 elements.portfolioNav.addEventListener("click", () => setDashboardView("portfolio"));
-elements.targetsNav.addEventListener("click", () => setDashboardView("targets"));
+elements.targetsNav.addEventListener("click", () => {
+	setDashboardView("targets");
+	loadPortfolio();
+});
+elements.performanceNav.addEventListener("click", () => {
+	setDashboardView("performance");
+	loadMonthlyPerformance();
+});
+elements.transactionKind.addEventListener("change", updateTransactionFormFields);
+elements.transactionInstrumentType.addEventListener("change", updateTransactionFormFields);
+elements.transactionSymbolSelect.addEventListener("change", updateTransactionFormFields);
+elements.transactionForm.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	if (!elements.transactionForm.reportValidity()) return;
+
+	const kind = elements.transactionKind.value;
+	const symbol = kind === "sell"
+		? elements.transactionSymbolSelect.value
+		: elements.transactionSymbolInput.value.trim().toUpperCase();
+	const operation = {
+		kind,
+		date: elements.transactionDate.value,
+		symbol,
+		instrumentType: elements.transactionInstrumentType.value,
+		quantity: Number(elements.transactionQuantity.value),
+		unitPrice: Number(elements.transactionUnitPrice.value),
+		targetPrice: kind === "buy" ? elements.transactionTargetPrice.value : "",
+	};
+	elements.transactionSubmit.disabled = true;
+	setTransactionStatus("Guardando la operación en tu archivo de Drive…");
+	try {
+		const result = await requestJson("/api/transactions", {
+			method: "POST",
+			body: JSON.stringify(operation),
+		});
+		elements.transactionForm.reset();
+		elements.transactionDate.value = getLocalDateInputValue();
+		elements.transactionKind.value = "buy";
+		elements.transactionInstrumentType.value = "CEDEAR";
+		updateTransactionFormFields();
+		const location = result.operation.savedRange ? ` en ${result.operation.savedRange}` : "";
+		setTransactionStatus(`${result.operation.kind === "buy" ? "Compra" : "Venta"} de ${result.operation.symbol} guardada${location}. Actualizando cartera…`);
+		await loadPortfolio();
+		setTransactionStatus(`${result.operation.kind === "buy" ? "Compra" : "Venta"} de ${result.operation.symbol} guardada correctamente${location}.`);
+	} catch (error) {
+		setTransactionStatus(error.message, true);
+	} finally {
+		elements.transactionSubmit.disabled = false;
+	}
+});
 elements.allocationTargetsBody.addEventListener("input", (event) => {
 	if (!event.target.matches("[data-target-symbol]")) return;
 	clearAllocationTargetResults();
@@ -872,6 +1171,8 @@ elements.setupForm.addEventListener("submit", async (event) => {
 });
 elements.setupLogout.addEventListener("click", logout);
 elements.dashboardLogout.addEventListener("click", logout);
+elements.transactionDate.value = getLocalDateInputValue();
+updateTransactionFormFields();
 elements.copyServiceEmail.addEventListener("click", async () => {
 	const email = elements.serviceAccountEmail.textContent;
 	if (!email || email.includes("No está configurada")) return;

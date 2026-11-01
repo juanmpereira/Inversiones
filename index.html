@@ -7,6 +7,8 @@
     <meta name="theme-color" content="#f5f7fb" />
     <title>Inversiones | Panel de cartera</title>
     <link rel="stylesheet" href="styles.css" />
+    <script src="allocation-metrics.js" defer></script>
+    <script src="performance-window.js" defer></script>
     <script src="script.js" defer></script>
   </head>
   <body>
@@ -55,7 +57,7 @@
         </div>
         <p class="eyebrow">PRIMER PASO</p>
         <h1 id="setup-title">Conectá tu hoja</h1>
-        <p class="auth-description">Pegá el link de tu archivo de Google Drive. La conexión es de solo lectura.</p>
+        <p class="auth-description">Pegá el link de tu archivo de Google Drive. La cartera se consulta y las operaciones que agregues se guardan en la hoja.</p>
         <p class="auth-message hidden" id="setup-message" role="alert" aria-live="polite"></p>
         <form id="setup-form" class="auth-form setup-form">
           <label for="sheet-link">Link de Google Sheets o Drive</label>
@@ -63,8 +65,8 @@
           <button class="auth-submit" type="submit">Conectar hoja</button>
         </form>
         <section class="setup-instructions" aria-labelledby="setup-share-title">
-          <h2 id="setup-share-title">Dale acceso de lector a esta cuenta</h2>
-          <p>En Google Sheets, abrí <strong>Compartir</strong>, pegá este correo y elegí <strong>Lector</strong>. No publiques la hoja.</p>
+          <h2 id="setup-share-title">Dale acceso de editor a esta cuenta</h2>
+          <p>En Google Sheets, abrí <strong>Compartir</strong>, pegá este correo y elegí <strong>Editor</strong> para que la app pueda agregar compras y ventas. No publiques la hoja.</p>
           <div class="service-email-row">
             <code id="service-account-email">Cargando cuenta de servicio…</code>
             <button class="copy-button" id="copy-service-email" type="button" aria-label="Copiar correo">Copiar</button>
@@ -105,6 +107,7 @@
         <button class="view-nav-button active" id="home-nav" type="button" aria-current="page">Inicio</button>
         <button class="view-nav-button" id="portfolio-nav" type="button">Mi cartera</button>
         <button class="view-nav-button" id="targets-nav" type="button">Composición objetivo</button>
+        <button class="view-nav-button" id="performance-nav" type="button">Rendimiento mensual</button>
       </nav>
 
       <section class="page-heading">
@@ -169,6 +172,45 @@
       </section>
 
       <section class="dashboard-view" id="portfolio-view" aria-label="Mi cartera" hidden>
+        <section class="panel transaction-panel">
+          <div class="panel-heading positions-heading">
+            <div>
+              <p class="eyebrow">REGISTRO DE OPERACIONES</p>
+              <h2>Agregar compra o venta</h2>
+              <p class="panel-subtitle">La operación se agrega a la pestaña correspondiente de tu archivo conectado.</p>
+            </div>
+            <span class="panel-tag">Se guarda en Drive</span>
+          </div>
+          <form class="transaction-form" id="transaction-form">
+            <label for="transaction-kind">Operación</label>
+            <select id="transaction-kind" name="kind">
+              <option value="buy">Compra</option>
+              <option value="sell">Venta</option>
+            </select>
+            <label for="transaction-date">Fecha</label>
+            <input id="transaction-date" name="date" type="date" required>
+            <label for="transaction-symbol-input">Símbolo</label>
+            <input id="transaction-symbol-input" name="symbol" type="text" maxlength="20" placeholder="Ej.: AAPL" autocomplete="off" required>
+            <select id="transaction-symbol-select" name="saleSymbol" aria-label="Símbolo de la posición a vender" hidden disabled></select>
+            <label for="transaction-instrument-type" id="transaction-instrument-label">Tipo</label>
+            <select id="transaction-instrument-type" name="instrumentType">
+              <option value="CEDEAR">CEDEAR</option>
+              <option value="Acción EEUU">Acción en USD</option>
+            </select>
+            <p class="transaction-currency-note" id="transaction-currency-note">Precio unitario en ARS · el MEP se completa automáticamente según la fecha.</p>
+            <label for="transaction-quantity">Cantidad</label>
+            <input id="transaction-quantity" name="quantity" type="number" min="0.0001" step="0.0001" required>
+            <label for="transaction-unit-price">Precio unitario</label>
+            <input id="transaction-unit-price" name="unitPrice" type="number" min="0.0001" step="0.0001" required>
+            <div class="transaction-target-field" id="transaction-target-field">
+              <label for="transaction-target-price">Precio objetivo · USD · opcional</label>
+              <input id="transaction-target-price" name="targetPrice" type="number" min="0.0001" step="0.0001">
+            </div>
+            <button class="target-calculate-button transaction-submit" id="transaction-submit" type="submit">Guardar operación</button>
+          </form>
+          <p class="transaction-status" id="transaction-status" role="status" aria-live="polite">La app completará el MEP de acuerdo con la fecha. Revisá los datos: una vez guardada, la operación se agrega a Drive.</p>
+        </section>
+
         <section class="panel positions-panel">
           <div class="panel-heading positions-heading">
             <div><p class="eyebrow">TUS POSICIONES</p><h2>Rendimiento por activo</h2><p class="panel-subtitle">Antigüedad promedio de las unidades abiertas; ordenado de mayor a menor rendimiento porcentual.</p></div>
@@ -262,6 +304,37 @@
               <button class="target-calculate-button" id="calculate-targets-button" type="button" disabled>Calcular rebalanceo</button>
             </div>
           </div>
+        </section>
+      </section>
+
+      <section class="dashboard-view" id="performance-view" aria-label="Rendimiento mensual" hidden>
+        <section class="panel performance-panel">
+          <div class="panel-heading positions-heading">
+            <div>
+              <p class="eyebrow">EVOLUCIÓN MENSUAL</p>
+              <h2>Tu cartera vs. S&amp;P 500</h2>
+              <p class="panel-subtitle">Compará cómo evolucionó el valor de tu cartera frente al índice.</p>
+            </div>
+            <span class="panel-tag" id="performance-period-tag">Histórico disponible</span>
+          </div>
+          <div class="performance-controls">
+            <label for="performance-period-select">Período</label>
+            <select id="performance-period-select">
+              <option value="12m">Últimos 12 meses</option>
+              <option value="year">Año calendario</option>
+            </select>
+            <label id="performance-year-label" for="performance-year-select" hidden>Año</label>
+            <select id="performance-year-select" aria-label="Año" hidden></select>
+          </div>
+          <p class="target-calculator-note">El gráfico empieza en 0% para el período elegido. Cada punto muestra el rendimiento acumulado hasta ese mes: arriba de 0% significa ganancia; abajo, pérdida. Las compras y ventas no cuentan como rendimiento por sí solas.</p>
+          <div class="performance-legend" aria-label="Leyenda del gráfico">
+            <span><i class="performance-legend-dot portfolio"></i>Tu cartera</span>
+            <span><i class="performance-legend-dot benchmark"></i>S&amp;P 500</span>
+          </div>
+          <div class="performance-chart-wrap">
+            <svg id="monthly-performance-chart" class="performance-chart" role="img" aria-label="Evolución acumulada de tu cartera y del S&amp;P 500" viewBox="0 0 960 360"></svg>
+          </div>
+          <p class="performance-status" id="performance-status" role="status" aria-live="polite">Cargá o actualizá la cartera para consultar su evolución mensual.</p>
         </section>
       </section>
 

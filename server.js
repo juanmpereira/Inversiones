@@ -9,6 +9,17 @@ const { promisify } = require("util");
 const { google } = require("googleapis");
 const ExcelJS = require("exceljs");
 const Database = require("better-sqlite3");
+const {
+  calculateMonthlyPerformance: calculateMonthlyReturns,
+  getHistoricalRequestStartDate,
+  needsUnderlyingHistoryFallback,
+} = require("./monthly-performance");
+const {
+  buildOperationRow,
+  getNextDataRowNumber,
+  parseStoredTargetPrice,
+  validateOperationBody,
+} = require("./transaction-operations");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
@@ -23,8 +34,12 @@ const MEP_HISTORY_URL = "https://api.argentinadatos.com/v1/cotizaciones/dolares/
 const DATA_DIRECTORY = path.resolve(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(os.homedir(), ".local", "share", "inversiones"));
 const SESSION_COOKIE = "inversiones_session";
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 14;
+const MAX_MONTHLY_HISTORY_YEARS = 10;
 const SCRYPT = promisify(crypto.scrypt);
 const quoteCache = new Map();
+const historicalQuoteCache = new Map();
+const portfolioHistoryCache = new Map();
+const portfolioWriteQueues = new Map();
 const authAttempts = new Map();
 
 fs.mkdirSync(DATA_DIRECTORY, { recursive: true });
@@ -231,6 +246,16 @@ function getServiceAccountEmail() {
 }
 
 function createDriveClient() {
+  const credentials = getServiceAccountCredentials();
+  const auth = new google.auth.GoogleAuth({
+    credentials,
+    scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+  });
+
+  return google.drive({ version: "v3", auth });
+}
+
+function getServiceAccountCredentials() {
   const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
 
   if (!serviceAccountJson) {
@@ -244,12 +269,25 @@ function createDriveClient() {
     throw new Error("GOOGLE_SERVICE_ACCOUNT_JSON no contiene un JSON válido.");
   }
 
+  return credentials;
+}
+
+function createDriveWriteClient() {
   const auth = new google.auth.GoogleAuth({
-    credentials,
-    scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+    credentials: getServiceAccountCredentials(),
+    scopes: ["https://www.googleapis.com/auth/drive"],
   });
 
   return google.drive({ version: "v3", auth });
+}
+
+function createSheetsClient() {
+  const auth = new google.auth.GoogleAuth({
+    credentials: getServiceAccountCredentials(),
+    scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+  });
+
+  return google.sheets({ version: "v4", auth });
 }
 
 function getCellValue(value) {
@@ -387,12 +425,90 @@ async function getQuote(symbol, type) {
   return quote;
 }
 
+async function getHistoricalQuotes(symbol, type, startDate) {
+  const ticker = normalizeHeader(type).includes("cedear") ? `${symbol}.BA` : symbol;
+  const cacheKey = `${ticker}|${startDate}`;
+  const cached = historicalQuoteCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < 6 * 60 * 60 * 1000) return cached.series;
+
+  const startTime = Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000);
+  const endTime = Math.floor(Date.now() / 1000) + 86400;
+  const url = new URL(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}`);
+  url.searchParams.set("period1", String(startTime));
+  url.searchParams.set("period2", String(endTime));
+  url.searchParams.set("interval", "1d");
+  url.searchParams.set("events", "div,splits");
+  url.searchParams.set("includeAdjustedClose", "true");
+
+  const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" } });
+  if (!response.ok) throw new Error(`No se pudo consultar el histórico de ${ticker} (HTTP ${response.status}).`);
+  const payload = await response.json();
+  const result = payload.chart?.result?.[0];
+  if (!result) throw new Error(`Yahoo Finance no devolvió histórico para ${ticker}.`);
+
+  const closes = result.indicators?.quote?.[0]?.close || [];
+  const adjustedCloses = result.indicators?.adjclose?.[0]?.adjclose || [];
+  const dates = (result.timestamp || []).flatMap((timestamp, index) => {
+    const close = adjustedCloses[index] ?? closes[index];
+    if (!Number.isFinite(close) || close <= 0) return [];
+    return [{
+      date: new Date(timestamp * 1000).toISOString().slice(0, 10),
+      close,
+    }];
+  });
+  if (!dates.length) throw new Error(`No hay precios históricos disponibles para ${ticker}.`);
+
+  const series = { ticker, currency: result.meta.currency, dates };
+  if (!["ARS", "USD"].includes(series.currency)) {
+    throw new Error(`El histórico de ${ticker} llegó en moneda no compatible: ${series.currency || "desconocida"}.`);
+  }
+  historicalQuoteCache.set(cacheKey, { series, cachedAt: Date.now() });
+  return series;
+}
+
+async function calculateMonthlyPerformance(transactions, mepHistory) {
+  if (!transactions.length) return { months: [], truncatedHistory: false };
+  const now = new Date();
+  const historyLimit = new Date(Date.UTC(now.getUTCFullYear() - MAX_MONTHLY_HISTORY_YEARS, now.getUTCMonth(), now.getUTCDate()))
+    .toISOString()
+    .slice(0, 10);
+  const firstTransactionDate = transactions[0].date;
+  const startDate = firstTransactionDate < historyLimit ? historyLimit : firstTransactionDate;
+  const symbolTypes = new Map(transactions.map((transaction) => [transaction.symbol, transaction.type]));
+  if (symbolTypes.size > 100) {
+    throw new Error("La comparación mensual admite hasta 100 símbolos con operaciones.");
+  }
+
+  const symbolEntries = [...symbolTypes];
+  const [benchmark, ...localAssetSeries] = await Promise.all([
+    getHistoricalQuotes("SPY", "Accion USA", getHistoricalRequestStartDate(startDate)),
+    ...symbolEntries.map(([symbol, type]) => getHistoricalQuotes(symbol, type, getHistoricalRequestStartDate(startDate))),
+  ]);
+  if (benchmark.currency !== "USD") throw new Error("La cotización histórica de SPY no llegó en USD.");
+  const underlyingFallbackSymbols = [];
+  const assetSeries = await Promise.all(localAssetSeries.map(async (series, index) => {
+    const [symbol, type] = symbolEntries[index];
+    const symbolTransactions = transactions.filter((transaction) => transaction.symbol === symbol);
+    if (!needsUnderlyingHistoryFallback(type, symbolTransactions, series)) return series;
+    underlyingFallbackSymbols.push(symbol);
+    return getHistoricalQuotes(symbol, "Accion USA", getHistoricalRequestStartDate(startDate));
+  }));
+  const seriesBySymbol = new Map([...symbolTypes.keys()].map((symbol, index) => [symbol, assetSeries[index]]));
+  const result = calculateMonthlyReturns(
+    transactions,
+    mepHistory,
+    benchmark,
+    seriesBySymbol,
+    firstTransactionDate < historyLimit,
+  );
+  return { ...result, underlyingFallbackSymbols };
+}
+
 function getRowsAfterHeader(rows, headerIndex) {
   return rows.slice(headerIndex + 1).filter((row) => row.some((cell) => cell !== "" && cell !== null && cell !== undefined));
 }
 
-async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
-  const drive = createDriveClient();
+async function loadDriveWorkbook(fileId, drive = createDriveClient()) {
   const metadata = await drive.files.get({
     fileId,
     fields: "name,mimeType",
@@ -422,6 +538,222 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(workbookResponse.data));
+  return { workbook, mimeType };
+}
+
+function getWorksheetHeader(worksheet, marker, sheetName) {
+  const rows = rowsFromWorksheet(worksheet, Math.max(12, worksheet.columnCount));
+  const header = getHeaderMap(rows, marker, sheetName);
+  return {
+    rows,
+    headerIndex: header.headerIndex,
+    columns: rows[header.headerIndex].map((cell) => normalizeHeader(cell)),
+  };
+}
+
+function getAvailableQuantityOnDate(workbook, symbol, date) {
+  const purchasesWorksheet = workbook.getWorksheet(PURCHASES_SHEET_NAME);
+  if (!purchasesWorksheet) throw new Error(`No se encontró la pestaña «${PURCHASES_SHEET_NAME}».`);
+  const purchases = getWorksheetHeader(purchasesWorksheet, "Simbolo", PURCHASES_SHEET_NAME);
+  const salesWorksheet = workbook.getWorksheet(SALES_SHEET_NAME);
+  const sales = salesWorksheet?.rowCount ? getWorksheetHeader(salesWorksheet, "Simbolo", SALES_SHEET_NAME) : null;
+  const quantityAtDate = (details, kind) => {
+    if (!details) return 0;
+    const symbolColumn = details.columns.indexOf(normalizeHeader("Simbolo"));
+    const dateColumn = details.columns.indexOf(normalizeHeader("Fecha"));
+    const quantityColumn = details.columns.indexOf(normalizeHeader("Cantidad"));
+    if (symbolColumn < 0 || dateColumn < 0 || quantityColumn < 0) {
+      throw new Error(`Faltan columnas requeridas en la pestaña ${kind === "buy" ? PURCHASES_SHEET_NAME : SALES_SHEET_NAME}.`);
+    }
+    return getRowsAfterHeader(details.rows, details.headerIndex)
+      .filter((row) => String(row[symbolColumn] || "").trim().toUpperCase() === symbol)
+      .map((row) => {
+        const transactionDate = normalizeDate(row[dateColumn]);
+        const quantity = parseNumber(row[quantityColumn]);
+        if (!transactionDate && quantity > 0) {
+          throw new Error(`Hay una operación de ${symbol} sin fecha válida en la pestaña ${kind === "buy" ? PURCHASES_SHEET_NAME : SALES_SHEET_NAME}.`);
+        }
+        return { transactionDate, quantity };
+      })
+      .filter((entry) => entry.transactionDate && entry.transactionDate <= date)
+      .reduce((sum, entry) => sum + (kind === "buy" ? entry.quantity : -entry.quantity), 0);
+  };
+  return quantityAtDate(purchases, "buy") + quantityAtDate(sales, "sell");
+}
+
+async function appendGoogleSheetRow(fileId, sheetName, row, createHeaders = null) {
+  const sheets = createSheetsClient();
+  let spreadsheet = await sheets.spreadsheets.get({
+    spreadsheetId: fileId,
+    fields: "sheets.properties",
+  });
+  let sheet = spreadsheet.data.sheets?.find((item) => normalizeHeader(item.properties.title) === normalizeHeader(sheetName));
+  if (!sheet && createHeaders) {
+    const response = await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: fileId,
+      requestBody: {
+        requests: [{ addSheet: { properties: { title: sheetName } } }],
+      },
+    });
+    const sheetId = response.data.replies?.[0]?.addSheet?.properties?.sheetId;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: fileId,
+      range: `'${sheetName.replace(/'/g, "''")}'!A1`,
+      valueInputOption: "RAW",
+      requestBody: { values: [createHeaders] },
+    });
+    sheet = { properties: { sheetId, title: sheetName } };
+  }
+  if (!sheet) throw new Error(`No se encontró la pestaña «${sheetName}».`);
+
+  const range = `'${sheetName.replace(/'/g, "''")}'!A:ZZ`;
+  const result = await sheets.spreadsheets.values.append({
+    spreadsheetId: fileId,
+    range,
+    valueInputOption: "RAW",
+    insertDataOption: "INSERT_ROWS",
+    requestBody: { values: [row] },
+  });
+  const updatedRange = result.data.updates?.updatedRange || "";
+  const updatedSheetName = updatedRange.split("!")[0].replace(/^'|'$/g, "").replace(/''/g, "'");
+  if (result.data.updates?.updatedRows !== 1 || normalizeHeader(updatedSheetName) !== normalizeHeader(sheetName)) {
+    throw new Error(`Google Sheets no confirmó la escritura en «${sheetName}».`);
+  }
+  return updatedRange;
+}
+
+async function appendPortfolioTransaction(fileId, rawOperation) {
+  const operation = validateOperationBody(rawOperation);
+  const { workbook, mimeType } = await loadDriveWorkbook(fileId);
+  const isGoogleSheet = mimeType === "application/vnd.google-apps.spreadsheet";
+  if (!isGoogleSheet && mimeType !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    throw new Error("Solo se pueden registrar operaciones en Google Sheets o archivos XLSX.");
+  }
+
+  const history = await getMepHistory();
+  const mep = findMepForDate(operation.date, history);
+  if (!mep) throw new Error(`No hay una cotización MEP disponible para el ${operation.date}; elegí una fecha con MEP o completá la hoja manualmente.`);
+
+  const worksheetName = operation.kind === "buy" ? PURCHASES_SHEET_NAME : SALES_SHEET_NAME;
+  const purchaseWorksheet = workbook.getWorksheet(PURCHASES_SHEET_NAME);
+  const purchaseHeader = purchaseWorksheet
+    ? getWorksheetHeader(purchaseWorksheet, "Simbolo", PURCHASES_SHEET_NAME)
+    : null;
+  if (!purchaseHeader) throw new Error(`No se encontró el encabezado de la pestaña «${PURCHASES_SHEET_NAME}».`);
+
+  let worksheet = workbook.getWorksheet(worksheetName);
+  let isNewSheet = false;
+  let header;
+  let columns;
+  let headerRowIndex;
+  if (worksheet) {
+    const details = getWorksheetHeader(worksheet, "Simbolo", worksheetName);
+    header = details.rows[details.headerIndex];
+    columns = details.columns;
+    headerRowIndex = details.headerIndex;
+  } else if (operation.kind === "sell") {
+    if (isGoogleSheet) {
+      header = ["Fecha", "Simbolo", "Cantidad", "Moneda", "Precio Unitario", "Mep"];
+      columns = header.map(normalizeHeader);
+    } else {
+      worksheet = workbook.addWorksheet(worksheetName);
+      isNewSheet = true;
+      header = ["Fecha", "Simbolo", "Cantidad", "Moneda", "Precio Unitario", "Mep"];
+      columns = header.map(normalizeHeader);
+    }
+  } else {
+    throw new Error(`No se encontró la pestaña «${worksheetName}».`);
+  }
+
+  let instrumentType = operation.instrumentType;
+  if (operation.kind === "sell") {
+    const availableQuantity = getAvailableQuantityOnDate(workbook, operation.symbol, operation.date);
+    if (operation.quantity > availableQuantity + 1e-8) {
+      throw new Error(`No podés vender ${operation.quantity} ${operation.symbol}: disponibles a esa fecha ${Math.max(availableQuantity, 0)}.`);
+    }
+    const matchingPurchase = getRowsAfterHeader(purchaseHeader.rows, purchaseHeader.headerIndex)
+      .find((row) => String(row[purchaseHeader.columns.indexOf(normalizeHeader("Simbolo"))] || "").trim().toUpperCase() === operation.symbol);
+    const typeIndex = purchaseHeader.columns.indexOf(normalizeHeader("Tipo"));
+    instrumentType = String(matchingPurchase?.[typeIndex] || "").trim();
+    if (!instrumentType) throw new Error(`No se encontró el Tipo de ${operation.symbol} en Compras.`);
+  }
+
+  const isCedear = normalizeHeader(instrumentType).includes("cedear");
+  const currency = isCedear ? "ARS" : "USD";
+  const values = operation.kind === "buy"
+    ? [
+        ["Fecha", operation.date],
+        ["Simbolo", operation.symbol],
+        ["Tipo", instrumentType],
+        ["Cantidad", operation.quantity],
+        ["Moneda", currency],
+        ["Precio unitario", operation.unitPrice],
+        ["Mep", mep],
+        ["Precio objetivo", operation.targetPrice, false],
+      ]
+    : [
+        ["Fecha", operation.date],
+        ["Simbolo", operation.symbol],
+        ["Cantidad", operation.quantity],
+        ["Moneda", currency],
+        ["Precio Unitario", operation.unitPrice],
+        ["Mep", mep],
+      ];
+  const row = buildOperationRow(columns, values, worksheetName);
+  let savedRange = "";
+
+  if (isGoogleSheet) {
+    if (isNewSheet) {
+      savedRange = await appendGoogleSheetRow(fileId, worksheetName, row, header);
+    } else {
+      savedRange = await appendGoogleSheetRow(fileId, worksheetName, row);
+    }
+  } else {
+    const targetWorksheet = worksheet;
+    if (!targetWorksheet) throw new Error(`No se pudo preparar la pestaña «${worksheetName}».`);
+    if (isNewSheet) targetWorksheet.addRow(header);
+    const existingRows = Array.from({ length: targetWorksheet.rowCount }, (_, index) =>
+      targetWorksheet.getRow(index + 1).values.slice(1),
+    );
+    if (isNewSheet) headerRowIndex = 0;
+    const transactionColumns = row
+      .map((value, index) => value === "" ? -1 : index)
+      .filter((index) => index >= 0);
+    const nextRowNumber = getNextDataRowNumber(existingRows, headerRowIndex, transactionColumns);
+    const savedRow = targetWorksheet.getRow(nextRowNumber);
+    row.forEach((value, index) => { savedRow.getCell(index + 1).value = value; });
+    savedRange = `${worksheetName}!${nextRowNumber}`;
+    const fileBuffer = await workbook.xlsx.writeBuffer();
+    const drive = createDriveWriteClient();
+    await drive.files.update({
+      fileId,
+      media: {
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        body: Buffer.from(fileBuffer),
+      },
+      fields: "id",
+    });
+  }
+
+  return { kind: operation.kind, symbol: operation.symbol, date: operation.date, quantity: operation.quantity, savedRange };
+}
+
+async function withPortfolioWriteLock(fileId, action) {
+  const previous = portfolioWriteQueues.get(fileId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  portfolioWriteQueues.set(fileId, current);
+  await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+    if (portfolioWriteQueues.get(fileId) === current) portfolioWriteQueues.delete(fileId);
+  }
+}
+
+async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
+  const { workbook } = await loadDriveWorkbook(fileId);
   const purchasesWorksheet = workbook.getWorksheet(PURCHASES_SHEET_NAME);
   const salesWorksheet = workbook.getWorksheet(SALES_SHEET_NAME);
   const fciWorksheet = workbook.getWorksheet(FCI_SHEET_NAME);
@@ -488,6 +820,7 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
   const currentMep = mepHistory.at(-1).rate;
   const transactions = [];
   const symbols = new Map();
+  const warnings = [];
 
   for (const row of getRowsAfterHeader(purchasesRows, purchasesHeader.headerIndex)) {
     const symbol = String(row[purchaseColumn.symbol] || "").trim().toUpperCase();
@@ -506,11 +839,9 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
     const nativeAmount = quantity * unitPrice;
     const costArs = currency === "ARS" ? nativeAmount : nativeAmount * mep;
     const costUsd = currency === "USD" ? nativeAmount : nativeAmount / mep;
-    const targetPriceInput = targetPriceColumn === null ? "" : String(row[targetPriceColumn] ?? "").trim();
-    const targetPrice = targetPriceInput ? parseNumber(row[targetPriceColumn]) : 0;
-    if (targetPriceInput && (!Number.isFinite(targetPrice) || targetPrice <= 0)) {
-      throw new Error(`El precio objetivo de ${symbol} debe ser un número mayor que cero.`);
-    }
+    const storedTarget = parseStoredTargetPrice(targetPriceColumn === null ? "" : row[targetPriceColumn], symbol);
+    const targetPrice = storedTarget.targetPrice;
+    if (storedTarget.warning) warnings.push(storedTarget.warning);
     transactions.push({ kind: "buy", date, symbol, type, quantity, costArs, costUsd, unitPrice, currency, mep, targetPrice });
     symbols.set(symbol, type);
   }
@@ -745,8 +1076,17 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
   return {
     positions: [...positions, ...fci],
     sales,
+    warnings,
     liquidity,
     companyShares,
+    historyTransactions: transactions.map(({ kind, date, symbol, type, quantity }) => ({
+      kind,
+      date,
+      symbol,
+      type,
+      quantity,
+    })),
+    mepHistory,
     hasSalesSheet: Boolean(salesWorksheet),
     hasLiquiditySheet: Boolean(liquidityWorksheet),
     hasCompanySheet: Boolean(companyWorksheet),
@@ -810,7 +1150,7 @@ async function handleApiRequest(req, res, requestUrl) {
     return;
   }
 
-  if (["/api/register", "/api/login", "/api/logout", "/api/setup", "/api/allocation-targets", "/api/allocation-target-quote"].includes(pathname) && !isSameOrigin(req)) {
+  if (["/api/register", "/api/login", "/api/logout", "/api/setup", "/api/transactions", "/api/allocation-targets", "/api/allocation-target-quote"].includes(pathname) && !isSameOrigin(req)) {
     sendJson(res, 403, { error: "Origen de solicitud no permitido." });
     return;
   }
@@ -882,6 +1222,8 @@ async function handleApiRequest(req, res, requestUrl) {
   }
 
   if (pathname === "/api/logout" && method === "POST") {
+    const user = getSessionUser(req);
+    if (user) portfolioHistoryCache.delete(user.id);
     clearSession(req, res);
     sendJson(res, 200, { authenticated: false });
     return;
@@ -937,11 +1279,90 @@ async function handleApiRequest(req, res, requestUrl) {
     }
 
     try {
+      portfolioHistoryCache.delete(user.id);
       const portfolio = await getPortfolioRows(user.sheet_file_id);
-      sendJson(res, 200, { ...portfolio, updatedAt: new Date().toISOString() });
+      const { historyTransactions, mepHistory, ...publicPortfolio } = portfolio;
+      portfolioHistoryCache.set(user.id, {
+        transactions: historyTransactions,
+        mepHistory,
+        cachedAt: Date.now(),
+      });
+      sendJson(res, 200, { ...publicPortfolio, updatedAt: new Date().toISOString() });
     } catch (error) {
       console.error("No se pudo leer Google Sheets:", error.message);
       sendJson(res, 503, { error: getSheetsErrorMessage(error) });
+    }
+    return;
+  }
+
+  if (pathname === "/api/transactions") {
+    if (method !== "POST") {
+      sendJson(res, 405, { error: "Método no permitido." });
+      return;
+    }
+
+    const user = getSessionUser(req);
+    if (!user) {
+      sendJson(res, 401, { error: "Iniciá sesión para registrar una operación." });
+      return;
+    }
+    if (!user.sheet_file_id) {
+      sendJson(res, 409, { error: "Configurá el link de tu hoja para registrar operaciones." });
+      return;
+    }
+
+    let targetSheetName = SALES_SHEET_NAME;
+    try {
+      const body = await readJsonBody(req);
+      targetSheetName = body.kind === "buy" ? PURCHASES_SHEET_NAME : SALES_SHEET_NAME;
+      const operation = await withPortfolioWriteLock(user.sheet_file_id, () =>
+        appendPortfolioTransaction(user.sheet_file_id, body),
+      );
+      portfolioHistoryCache.delete(user.id);
+      sendJson(res, 201, { saved: true, operation });
+    } catch (error) {
+      console.error("No se pudo guardar la operación:", error.message);
+      const googleMessage = error.response?.data?.error?.message || error.message || "";
+      const isPermissionError = error.response?.status === 403 || /insufficient authentication scopes|insufficientPermissions/i.test(googleMessage);
+      const isProtectedSheet = /protected|not authorized to edit|do not have permission to edit/i.test(googleMessage);
+      const isApiNotEnabled = /Google Sheets API has not been used|sheets\.googleapis\.com.*disabled|Google Sheets API.*disabled/i.test(googleMessage);
+      const message = isApiNotEnabled
+        ? "Google Sheets API no está habilitada en Google Cloud. Habilitala en APIs y servicios → Biblioteca y volvé a probar."
+        : isProtectedSheet
+          ? `Google Sheets bloqueó la escritura en «${targetSheetName}» por una protección de hoja o rango. Revisá Datos → Proteger hojas e intervalos. Detalle: ${googleMessage}`
+        : isPermissionError
+          ? `Google Sheets rechazó la escritura en «${targetSheetName}». Como las compras sí se guardan, revisá si esta pestaña tiene permisos o rangos protegidos. Detalle: ${googleMessage}`
+          : error.statusCode
+            ? error.message
+            : error.message || "No se pudo guardar la operación.";
+      sendJson(res, error.statusCode || (isPermissionError || isApiNotEnabled ? 403 : 400), { error: message });
+    }
+    return;
+  }
+
+  if (pathname === "/api/monthly-performance") {
+    if (method !== "GET") {
+      sendJson(res, 405, { error: "Método no permitido." });
+      return;
+    }
+
+    const user = getSessionUser(req);
+    if (!user) {
+      sendJson(res, 401, { error: "Iniciá sesión para ver el rendimiento mensual." });
+      return;
+    }
+    const cachedPortfolio = portfolioHistoryCache.get(user.id);
+    if (!cachedPortfolio || Date.now() - cachedPortfolio.cachedAt > 30 * 60 * 1000) {
+      sendJson(res, 409, { error: "Actualizá la cartera antes de cargar el rendimiento mensual." });
+      return;
+    }
+
+    try {
+      const performance = await calculateMonthlyPerformance(cachedPortfolio.transactions, cachedPortfolio.mepHistory);
+      sendJson(res, 200, performance);
+    } catch (error) {
+      console.error("No se pudo calcular el rendimiento mensual:", error.message);
+      sendJson(res, 502, { error: error.message || "No se pudo consultar el histórico de cotizaciones." });
     }
     return;
   }
