@@ -332,10 +332,38 @@
             <span><i class="performance-legend-dot benchmark"></i>S&amp;P 500</span>
           </div>
           <div class="performance-chart-wrap">
-            <svg id="monthly-performance-chart" class="performance-chart" role="img" aria-label="Evolución acumulada de tu cartera y del S&amp;P 500" viewBox="0 0 960 360"></svg>
+            <svg id="monthly-performance-chart" class="performance-chart" role="img" aria-label="Evolución acumulada de tu cartera y del S&amp;P 500" viewBox="0 0 960 400"></svg>
           </div>
           <p class="performance-status" id="performance-status" role="status" aria-live="polite">Cargá o actualizá la cartera para consultar su evolución mensual.</p>
         </section>
+        <section class="panel performance-panel monthly-returns-panel">
+          <div class="panel-heading positions-heading">
+            <div>
+              <p class="eyebrow">MES A MES</p>
+              <h2>¿Qué pasó en cada mes?</h2>
+              <p class="panel-subtitle">Variación de cada mes, sin acumular. Compará las subidas y bajadas de tu cartera con el S&amp;P 500.</p>
+            </div>
+            <span class="panel-tag">Mismo período</span>
+          </div>
+          <div class="performance-legend" aria-label="Leyenda de la variación mensual">
+            <span><i class="performance-legend-dot portfolio"></i>Tu cartera</span>
+            <span><i class="performance-legend-dot benchmark"></i>S&amp;P 500</span>
+          </div>
+          <div class="performance-chart-wrap">
+            <svg id="monthly-returns-chart" class="performance-chart monthly-returns-chart" role="img" aria-label="Variación mensual de tu cartera y del S&amp;P 500" viewBox="0 0 960 300"></svg>
+          </div>
+        </section>
+        <dialog class="movement-dialog" id="movement-dialog" aria-labelledby="movement-month-title">
+          <div class="movement-dialog-heading">
+            <div>
+              <p class="eyebrow">OPERACIONES DEL MES</p>
+              <h2 id="movement-month-title">Movimientos del mes</h2>
+            </div>
+            <button class="movement-dialog-close" id="close-movement-dialog" type="button" aria-label="Cerrar movimientos del mes">Cerrar</button>
+          </div>
+          <span class="panel-tag" id="movement-summary-tag">Sin operaciones registradas</span>
+          <div id="movement-summary" aria-live="polite"></div>
+        </dialog>
       </section>
 
       <footer class="disclaimer">Información de seguimiento basada en tu hoja de cálculo. No es asesoramiento financiero ni una recomendación de compra o venta.</footer>

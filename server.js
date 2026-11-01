@@ -1079,12 +1079,16 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
     warnings,
     liquidity,
     companyShares,
-    historyTransactions: transactions.map(({ kind, date, symbol, type, quantity }) => ({
+    historyTransactions: transactions.map(({ kind, date, symbol, type, quantity, unitPrice, currency, costUsd, costArs, proceedsUsd, proceedsArs }) => ({
       kind,
       date,
       symbol,
       type,
       quantity,
+      unitPrice,
+      currency,
+      amountUsd: kind === "buy" ? costUsd : proceedsUsd,
+      amountNative: quantity * unitPrice,
     })),
     mepHistory,
     hasSalesSheet: Boolean(salesWorksheet),
@@ -1287,7 +1291,7 @@ async function handleApiRequest(req, res, requestUrl) {
         mepHistory,
         cachedAt: Date.now(),
       });
-      sendJson(res, 200, { ...publicPortfolio, updatedAt: new Date().toISOString() });
+      sendJson(res, 200, { ...publicPortfolio, historyTransactions, updatedAt: new Date().toISOString() });
     } catch (error) {
       console.error("No se pudo leer Google Sheets:", error.message);
       sendJson(res, 503, { error: getSheetsErrorMessage(error) });
@@ -1359,7 +1363,7 @@ async function handleApiRequest(req, res, requestUrl) {
 
     try {
       const performance = await calculateMonthlyPerformance(cachedPortfolio.transactions, cachedPortfolio.mepHistory);
-      sendJson(res, 200, performance);
+      sendJson(res, 200, { ...performance, transactions: cachedPortfolio.transactions });
     } catch (error) {
       console.error("No se pudo calcular el rendimiento mensual:", error.message);
       sendJson(res, 502, { error: error.message || "No se pudo consultar el histórico de cotizaciones." });

@@ -148,7 +148,7 @@ h1 { margin-bottom: 6px; color: #202a42; font-size: 30px; letter-spacing: -1.2px
 .performance-legend-dot { width: 9px; height: 9px; border-radius: 3px; background: #5977b5; }
 .performance-legend-dot.benchmark { background: #52a886; }
 .performance-chart-wrap { overflow-x: auto; }
-.performance-chart { display: block; width: 100%; min-width: 620px; height: auto; overflow: visible; }
+.performance-chart { display: block; width: 100%; min-width: 760px; height: auto; overflow: visible; }
 .performance-chart text { fill: #8993a8; font: 10px Inter, ui-sans-serif, system-ui, sans-serif; }
 .performance-chart .chart-grid-line { stroke: #edf0f5; stroke-width: 1; }
 .performance-chart .chart-zero-line { stroke: #bbc4d2; stroke-width: 1.4; }
@@ -157,6 +157,34 @@ h1 { margin-bottom: 6px; color: #202a42; font-size: 30px; letter-spacing: -1.2px
 .performance-chart .portfolio-point { fill: #5977b5; stroke: #fff; stroke-width: 1.5; }
 .performance-chart .benchmark-point { fill: #52a886; stroke: #fff; stroke-width: 1.5; }
 .performance-chart .chart-month-label { fill: #68738a; font-size: 10px; }
+.performance-chart .chart-axis-title { fill: #53617a; font-size: 10px; font-weight: 650; }
+.performance-chart .chart-value-label { fill: #303c55; font-size: 9px; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-linejoin: round; stroke-width: 3px; }
+.performance-chart .portfolio-value-label, .performance-chart .portfolio-bar-label { fill: #49689f; }
+.performance-chart .benchmark-value-label, .performance-chart .benchmark-bar-label { fill: #3c9273; }
+.performance-chart .portfolio-bar { fill: #5977b5; }
+.performance-chart .benchmark-bar { fill: #52a886; }
+.monthly-returns-panel { margin-top: 16px; }
+.monthly-returns-chart { min-width: 760px; }
+.chart-month-target { cursor: pointer; }
+.chart-month-target:focus { outline: none; }
+.chart-month-target:focus .chart-month-label, .chart-month-target.selected .chart-month-label { fill: #263d66; font-weight: 750; }
+.chart-month-target.selected .portfolio-point, .chart-month-target.selected .benchmark-point { stroke: #f0bf58; stroke-width: 3; }
+.movement-dialog { width: min(760px, calc(100vw - 32px)); max-width: 760px; max-height: min(80vh, 760px); padding: 22px; border: 1px solid #e6eaf0; border-radius: 14px; color: var(--ink); background: #fff; box-shadow: 0 24px 80px rgb(22 35 58 / 24%); }
+.movement-dialog::backdrop { background: rgb(26 37 56 / 48%); backdrop-filter: blur(2px); }
+.movement-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.movement-dialog-heading h2 { margin: 0; color: #293650; font-size: 19px; }
+.movement-dialog-heading .eyebrow { margin: 0 0 5px; }
+.movement-dialog-close { flex: 0 0 auto; min-height: 36px; padding: 0 13px; border: 1px solid #dfe5ed; border-radius: 7px; color: #46546d; background: #fff; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+.movement-dialog-close:hover { background: #f5f7fa; }
+.movement-dialog > .panel-tag { display: inline-flex; margin-bottom: 14px; }
+.movement-empty { margin: 0; padding: 14px; border-radius: 8px; color: #778198; background: #f8f9fb; font-size: 11px; line-height: 1.55; }
+.movement-group + .movement-group { margin-top: 20px; }
+.movement-group h3 { display: flex; align-items: center; gap: 9px; margin: 0 0 8px; color: #34425b; font-size: 12px; }
+.movement-group h3 span { color: #8993a8; font-size: 10px; font-weight: 500; }
+.movement-table { min-width: 680px; }
+.movement-table th, .movement-table td { text-align: right; }
+.movement-table th:first-child, .movement-table td:first-child, .movement-table th:nth-child(2), .movement-table td:nth-child(2) { text-align: left; }
+.movement-table td { padding: 10px 11px; border-bottom: 1px solid #edf0f5; color: #53617a; font-size: 10px; font-variant-numeric: tabular-nums; }
 .performance-status { margin: 12px 0; color: #778198; font-size: 11px; line-height: 1.5; }
 .performance-status.error { color: var(--red); }
 .sales-panel[hidden] { display: none; }

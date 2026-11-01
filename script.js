@@ -59,6 +59,12 @@ const elements = {
 	performanceYearLabel: document.querySelector("#performance-year-label"),
 	performanceYearSelect: document.querySelector("#performance-year-select"),
 	monthlyPerformanceChart: document.querySelector("#monthly-performance-chart"),
+	monthlyReturnsChart: document.querySelector("#monthly-returns-chart"),
+	movementDialog: document.querySelector("#movement-dialog"),
+	closeMovementDialog: document.querySelector("#close-movement-dialog"),
+	movementMonthTitle: document.querySelector("#movement-month-title"),
+	movementSummaryTag: document.querySelector("#movement-summary-tag"),
+	movementSummary: document.querySelector("#movement-summary"),
 	transactionForm: document.querySelector("#transaction-form"),
 	transactionKind: document.querySelector("#transaction-kind"),
 	transactionDate: document.querySelector("#transaction-date"),
@@ -102,6 +108,8 @@ let targetQuoteRequestSequence = 0;
 let monthlyPerformanceLoaded = false;
 let monthlyPerformanceRequestId = 0;
 let monthlyPerformancePayload = null;
+let selectedMovementMonth = "";
+let portfolioTransactions = [];
 
 function parseNumber(value) {
 	if (typeof value === "number") return Number.isFinite(value) ? value : 0;
@@ -689,8 +697,8 @@ function getChartDomain(values) {
 	};
 }
 
-function renderChartEmpty(svg, message) {
-	svg.innerHTML = `<text x="480" y="170" text-anchor="middle">${escapeHtml(message)}</text>`;
+function renderChartEmpty(svg, message, height = 360) {
+	svg.innerHTML = `<text x="480" y="${height / 2}" text-anchor="middle">${escapeHtml(message)}</text>`;
 }
 
 function formatMonthAxis(month) {
@@ -705,17 +713,20 @@ function renderPerformanceChart(months) {
 	const windowMonths = window.getPerformanceWindow(months, period, selectedYear);
 	if (!windowMonths.length) {
 		renderChartEmpty(svg, "Todavía no hay meses disponibles para este período.");
+		renderChartEmpty(elements.monthlyReturnsChart, "Todavía no hay meses disponibles para este período.", 300);
+		selectedMovementMonth = "";
 		elements.performancePeriodTag.textContent = "Sin datos";
 		elements.performanceStatus.textContent = "Probá con otro período o cargá operaciones en Compras y Ventas.";
 		return;
 	}
+	if (!windowMonths.some((month) => month.month === selectedMovementMonth)) selectedMovementMonth = "";
 
 	const width = 960;
-	const height = 360;
-	const left = 72;
+	const height = 400;
+	const left = 82;
 	const right = 24;
-	const top = 22;
-	const bottom = 54;
+	const top = 34;
+	const bottom = 70;
 	const plotWidth = width - left - right;
 	const plotHeight = height - top - bottom;
 	const values = windowMonths.flatMap((month) => [month.portfolioWindowPct, month.benchmarkWindowPct]);
@@ -737,9 +748,14 @@ function renderPerformanceChart(months) {
 		const portfolioY = yFor(month.portfolioWindowPct);
 		const benchmarkY = yFor(month.benchmarkWindowPct);
 		const label = formatMonth(month.month);
-		return `<circle class="portfolio-point" cx="${x}" cy="${portfolioY}" r="4"><title>${escapeHtml(label)} · Tu cartera: ${formatPercent(month.portfolioWindowPct)}</title></circle>
+		const selected = selectedMovementMonth === month.month;
+		return `<g class="chart-month-target${selected ? " selected" : ""}" data-performance-month="${month.month}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="Ver compras y ventas de ${escapeHtml(label)}">
+			<circle class="portfolio-point" cx="${x}" cy="${portfolioY}" r="4"><title>${escapeHtml(label)} · Tu cartera: ${formatPercent(month.portfolioWindowPct)}</title></circle>
 			<circle class="benchmark-point" cx="${x}" cy="${benchmarkY}" r="4"><title>${escapeHtml(label)} · S&amp;P 500: ${formatPercent(month.benchmarkWindowPct)}</title></circle>
-			<text class="chart-month-label" x="${x}" y="${height - 18}" text-anchor="middle">${escapeHtml(formatMonthAxis(month.month))}</text>`;
+			<text class="chart-value-label portfolio-value-label" x="${x - 5}" y="${portfolioY - 10}" text-anchor="end">${formatPercent(month.portfolioWindowPct)}</text>
+			<text class="chart-value-label benchmark-value-label" x="${x + 5}" y="${benchmarkY + 18}" text-anchor="start">${formatPercent(month.benchmarkWindowPct)}</text>
+			<text class="chart-month-label" x="${x}" y="${height - 34}" text-anchor="middle">${escapeHtml(formatMonthAxis(month.month))}</text>
+		</g>`;
 	}).join("");
 	const rangeStart = formatMonth(windowMonths[0].month);
 	const rangeEnd = formatMonth(windowMonths[windowMonths.length - 1].month);
@@ -761,7 +777,125 @@ function renderPerformanceChart(months) {
 		<polyline class="benchmark-line" points="${benchmarkPoints}"></polyline>
 		<circle class="portfolio-point" cx="${xFor(0)}" cy="${yFor(0)}" r="4"><title>Inicio del período: 0%</title></circle>
 		<circle class="benchmark-point" cx="${xFor(0)}" cy="${yFor(0)}" r="4"><title>Inicio del período: 0%</title></circle>
-		<text class="chart-month-label" x="${xFor(0)}" y="${height - 18}" text-anchor="middle">Inicio</text>${monthPoints}`;
+		<text class="chart-value-label" x="${xFor(0)}" y="${yFor(0) - 12}" text-anchor="middle">0,00%</text>
+		<text class="chart-month-label" x="${xFor(0)}" y="${height - 34}" text-anchor="middle">Inicio</text>${monthPoints}
+		<text class="chart-axis-title" transform="rotate(-90 18 ${top + plotHeight / 2})" x="18" y="${top + plotHeight / 2}" text-anchor="middle">Rendimiento acumulado (%)</text>
+		<text class="chart-axis-title" x="${left + plotWidth / 2}" y="${height - 7}" text-anchor="middle">Mes</text>`;
+	renderMonthlyReturnsChart(windowMonths);
+	renderMovementSummary();
+}
+
+function renderMonthlyReturnsChart(windowMonths) {
+	const svg = elements.monthlyReturnsChart;
+	const width = 960;
+	const height = 300;
+	const left = 82;
+	const right = 24;
+	const top = 28;
+	const bottom = 54;
+	const plotWidth = width - left - right;
+	const plotHeight = height - top - bottom;
+	const values = windowMonths.flatMap((month) => [month.portfolioReturnPct, month.benchmarkReturnPct]);
+	const domain = getChartDomain([0, ...values]);
+	const yFor = (value) => top + ((domain.max - value) / (domain.max - domain.min)) * plotHeight;
+	const groupWidth = plotWidth / windowMonths.length;
+	const barWidth = Math.min(18, groupWidth * 0.26);
+	const gap = Math.min(5, groupWidth * 0.08);
+	const ticks = Array.from({ length: 5 }, (_, index) => domain.min + ((domain.max - domain.min) * index) / 4);
+	const grid = ticks.map((value) => {
+		const y = yFor(value);
+		const lineClass = Math.abs(value) < 0.0001 ? "chart-zero-line" : "chart-grid-line";
+		return `<line class="${lineClass}" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text x="${left - 10}" y="${y + 4}" text-anchor="end">${formatPercent(value)}</text>`;
+	}).join("");
+	const bars = windowMonths.map((month, index) => {
+		const center = left + groupWidth * (index + 0.5);
+		const valuesForMonth = [
+			{ value: month.portfolioReturnPct, className: "portfolio-bar", x: center - gap / 2 - barWidth },
+			{ value: month.benchmarkReturnPct, className: "benchmark-bar", x: center + gap / 2 },
+		];
+		const chartBars = valuesForMonth.map(({ value, className, x }) => {
+			const zeroY = yFor(0);
+			const valueY = yFor(value);
+			const barY = Math.min(zeroY, valueY);
+			const barHeight = Math.max(Math.abs(zeroY - valueY), 1);
+			return { value, className, x, barY, barHeight };
+		});
+		const barsMarkup = chartBars.map(({ value, className, x, barY, barHeight }) => {
+			return `<rect class="${className}" x="${x}" y="${barY}" width="${barWidth}" height="${barHeight}" rx="3"><title>${escapeHtml(formatMonth(month.month))} · ${className === "portfolio-bar" ? "Tu cartera" : "S&amp;P 500"}: ${formatPercent(value)}</title></rect>`;
+		}).join("");
+		const labelPositions = chartBars.map(({ value, barY, barHeight }) =>
+			value >= 0 ? barY - 6 : barY + barHeight + 13,
+		);
+		if (Math.abs(labelPositions[0] - labelPositions[1]) < 14) {
+			if (chartBars.every(({ value }) => value >= 0)) {
+				const highestBar = Math.min(...chartBars.map(({ barY }) => barY));
+				labelPositions[0] = highestBar - 6;
+				labelPositions[1] = highestBar - 22;
+			} else if (chartBars.every(({ value }) => value < 0)) {
+				const lowestBar = Math.max(...chartBars.map(({ barY, barHeight }) => barY + barHeight));
+				labelPositions[0] = lowestBar + 13;
+				labelPositions[1] = lowestBar + 29;
+			} else {
+				labelPositions[0] = yFor(0) - 8;
+				labelPositions[1] = yFor(0) + 18;
+			}
+		}
+		const labelsMarkup = chartBars.map(({ value, className, x }, barIndex) =>
+			`<text class="chart-value-label ${className}-label" x="${x + barWidth / 2}" y="${labelPositions[barIndex]}" text-anchor="middle">${formatPercent(value)}</text>`,
+		).join("");
+		const selected = selectedMovementMonth === month.month;
+		return `<g class="chart-month-target${selected ? " selected" : ""}" data-performance-month="${month.month}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="Ver compras y ventas de ${escapeHtml(formatMonth(month.month))}">${barsMarkup}${labelsMarkup}<text class="chart-month-label" x="${center}" y="${height - 26}" text-anchor="middle">${escapeHtml(formatMonthAxis(month.month))}</text></g>`;
+	}).join("");
+	svg.innerHTML = `${grid}
+		<line class="chart-zero-line" x1="${left}" y1="${yFor(0)}" x2="${width - right}" y2="${yFor(0)}"></line>
+		${bars}
+		<text class="chart-axis-title" transform="rotate(-90 18 ${top + plotHeight / 2})" x="18" y="${top + plotHeight / 2}" text-anchor="middle">Variación mensual (%)</text>
+		<text class="chart-axis-title" x="${left + plotWidth / 2}" y="${height - 5}" text-anchor="middle">Mes</text>`;
+}
+
+function renderMovementSummary() {
+	const selectedMonth = selectedMovementMonth;
+	if (!selectedMonth) return;
+
+	const performanceTransactions = monthlyPerformancePayload?.transactions;
+	const allTransactions = Array.isArray(performanceTransactions) && performanceTransactions.length
+		? performanceTransactions
+		: portfolioTransactions;
+	const transactions = allTransactions
+		.filter((transaction) => String(transaction.date || "").slice(0, 7) === selectedMonth)
+		.sort((a, b) => a.date.localeCompare(b.date) || a.symbol.localeCompare(b.symbol));
+	const purchases = transactions.filter((transaction) => transaction.kind === "buy");
+	const sales = transactions.filter((transaction) => transaction.kind === "sell");
+	const totalUsd = transactions.reduce((sum, transaction) => sum + transaction.amountUsd, 0);
+	elements.movementMonthTitle.textContent = `Movimientos de ${formatMonth(selectedMonth)}`;
+	elements.movementSummaryTag.textContent = transactions.length
+		? `${purchases.length} ${purchases.length === 1 ? "compra" : "compras"} · ${sales.length} ${sales.length === 1 ? "venta" : "ventas"} · ${formatUSD(totalUsd)} operados`
+		: "Sin operaciones registradas";
+
+	const renderTable = (title, rows) => {
+		if (!rows.length) return "";
+		return `<section class="movement-group">
+			<h3>${title} <span>${rows.length} ${rows.length === 1 ? "operación" : "operaciones"}</span></h3>
+			<div class="table-wrap"><table class="movement-table">
+				<thead><tr><th>Fecha</th><th>Activo</th><th>Unidades</th><th>Precio unitario</th><th>Importe</th><th>Equivalente</th></tr></thead>
+				<tbody>${rows.map((transaction) => `<tr>
+					<td>${escapeHtml(formatTransactionDate(transaction.date))}</td>
+					<td>${escapeHtml(transaction.symbol)}</td>
+					<td>${numberFormatter.format(transaction.quantity)}</td>
+					<td>${escapeHtml(formatQuotePrice(transaction.unitPrice, transaction.currency))}</td>
+					<td>${escapeHtml(formatQuotePrice(transaction.amountNative, transaction.currency))}</td>
+					<td>${formatUSD(transaction.amountUsd)}</td>
+				</tr>`).join("")}</tbody>
+			</table></div>
+		</section>`;
+	};
+	elements.movementSummary.innerHTML = transactions.length
+		? `${renderTable("Compras", purchases)}${renderTable("Ventas", sales)}`
+		: '<p class="movement-empty">No hay compras ni ventas registradas en este mes.</p>';
+}
+
+function formatTransactionDate(date) {
+	return new Date(`${date}T12:00:00`).toLocaleDateString("es-AR", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function renderMonthlyPerformance(payload) {
@@ -779,6 +913,8 @@ function renderMonthlyPerformance(payload) {
 		elements.performanceStatus.classList.remove("error");
 		elements.performanceStatus.textContent = "Todavía no hay meses con posiciones para comparar. Cargá operaciones en Compras y Ventas.";
 		renderChartEmpty(elements.monthlyPerformanceChart, "Todavía no hay meses con posiciones para comparar.");
+		renderChartEmpty(elements.monthlyReturnsChart, "Todavía no hay meses para mostrar.", 300);
+		selectedMovementMonth = "";
 		return;
 	}
 	renderPerformanceChart(months);
@@ -791,6 +927,32 @@ elements.performancePeriodSelect.addEventListener("change", () => {
 elements.performanceYearSelect.addEventListener("change", () => {
 	if (monthlyPerformancePayload) renderMonthlyPerformance(monthlyPerformancePayload);
 });
+const handlePerformanceMonthSelection = (event) => {
+	const target = event.target.closest("[data-performance-month]");
+	if (!target) return;
+	selectedMovementMonth = target.dataset.performanceMonth;
+	if (monthlyPerformancePayload) renderMonthlyPerformance(monthlyPerformancePayload);
+	renderMovementSummary();
+	if (!elements.movementDialog.open) elements.movementDialog.showModal();
+};
+const handlePerformanceMonthKeydown = (event) => {
+	if (event.key !== "Enter" && event.key !== " ") return;
+	const target = event.target.closest("[data-performance-month]");
+	if (!target) return;
+	event.preventDefault();
+	selectedMovementMonth = target.dataset.performanceMonth;
+	if (monthlyPerformancePayload) renderMonthlyPerformance(monthlyPerformancePayload);
+	renderMovementSummary();
+	if (!elements.movementDialog.open) elements.movementDialog.showModal();
+};
+elements.closeMovementDialog.addEventListener("click", () => elements.movementDialog.close());
+elements.movementDialog.addEventListener("click", (event) => {
+	if (event.target === elements.movementDialog) elements.movementDialog.close();
+});
+for (const chart of [elements.monthlyPerformanceChart, elements.monthlyReturnsChart]) {
+	chart.addEventListener("click", handlePerformanceMonthSelection);
+	chart.addEventListener("keydown", handlePerformanceMonthKeydown);
+}
 
 async function loadMonthlyPerformance(force = false) {
 	if (monthlyPerformanceLoaded && !force) return;
@@ -798,6 +960,8 @@ async function loadMonthlyPerformance(force = false) {
 	elements.performanceStatus.classList.remove("error");
 	elements.performanceStatus.textContent = "Consultando cotizaciones históricas…";
 	renderChartEmpty(elements.monthlyPerformanceChart, "Cargando histórico…");
+	renderChartEmpty(elements.monthlyReturnsChart, "Cargando histórico…", 300);
+	elements.movementSummary.innerHTML = '<p class="movement-empty">Cargando movimientos…</p>';
 	try {
 		const payload = await requestJson("/api/monthly-performance");
 		if (requestId !== monthlyPerformanceRequestId) return;
@@ -809,6 +973,7 @@ async function loadMonthlyPerformance(force = false) {
 		elements.performanceStatus.textContent = error.message;
 		elements.performanceStatus.classList.add("error");
 		renderChartEmpty(elements.monthlyPerformanceChart, "No se pudo cargar el histórico.");
+		renderChartEmpty(elements.monthlyReturnsChart, "No se pudo cargar el histórico.", 300);
 	}
 }
 
@@ -961,6 +1126,7 @@ async function loadPortfolio() {
 		const sales = payload.sales || [];
 		const liquidity = payload.liquidity || [];
 		const companyShares = payload.companyShares || [];
+		portfolioTransactions = Array.isArray(payload.historyTransactions) ? payload.historyTransactions : [];
 		const portfolioWarnings = Array.isArray(payload.warnings) ? payload.warnings : [];
 		monthlyPerformanceLoaded = false;
 		const targetPayload = await requestJson("/api/allocation-targets");
