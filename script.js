@@ -12,8 +12,10 @@ const elements = {
 	dashboard: document.querySelector("#dashboard"),
 	homeView: document.querySelector("#home-view"),
 	portfolioView: document.querySelector("#portfolio-view"),
+	operationsView: document.querySelector("#operations-view"),
 	homeNav: document.querySelector("#home-nav"),
 	portfolioNav: document.querySelector("#portfolio-nav"),
+	operationsNav: document.querySelector("#operations-nav"),
 	targetsNav: document.querySelector("#targets-nav"),
 	performanceNav: document.querySelector("#performance-nav"),
 	allocationTargetView: document.querySelector("#allocation-target-view"),
@@ -192,19 +194,23 @@ function showScreen(screen) {
 function setDashboardView(view, scroll = true) {
 	const isHome = view === "home";
 	const isPortfolio = view === "portfolio";
+	const isOperations = view === "operations";
 	const isTargets = view === "targets";
 	const isPerformance = view === "performance";
 	elements.homeView.hidden = !isHome;
 	elements.portfolioView.hidden = !isPortfolio;
+	elements.operationsView.hidden = !isOperations;
 	elements.allocationTargetView.hidden = !isTargets;
 	elements.performanceView.hidden = !isPerformance;
 	elements.homeNav.classList.toggle("active", isHome);
 	elements.portfolioNav.classList.toggle("active", isPortfolio);
+	elements.operationsNav.classList.toggle("active", isOperations);
 	elements.targetsNav.classList.toggle("active", isTargets);
 	elements.performanceNav.classList.toggle("active", isPerformance);
 	if (isHome) {
 		elements.homeNav.setAttribute("aria-current", "page");
 		elements.portfolioNav.removeAttribute("aria-current");
+		elements.operationsNav.removeAttribute("aria-current");
 		elements.targetsNav.removeAttribute("aria-current");
 		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "TU RESUMEN FINANCIERO";
@@ -213,15 +219,26 @@ function setDashboardView(view, scroll = true) {
 	} else if (isPortfolio) {
 		elements.portfolioNav.setAttribute("aria-current", "page");
 		elements.homeNav.removeAttribute("aria-current");
+		elements.operationsNav.removeAttribute("aria-current");
 		elements.targetsNav.removeAttribute("aria-current");
 		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "TUS POSICIONES";
 		elements.pageTitle.textContent = "Mi cartera";
 		elements.pageSubtitle.textContent = "Posiciones abiertas, liquidez y operaciones realizadas.";
+	} else if (isOperations) {
+		elements.operationsNav.setAttribute("aria-current", "page");
+		elements.homeNav.removeAttribute("aria-current");
+		elements.portfolioNav.removeAttribute("aria-current");
+		elements.targetsNav.removeAttribute("aria-current");
+		elements.performanceNav.removeAttribute("aria-current");
+		elements.pageEyebrow.textContent = "REGISTRO DE OPERACIONES";
+		elements.pageTitle.textContent = "Operaciones";
+		elements.pageSubtitle.textContent = "Cargá una compra o una venta en tu archivo conectado.";
 	} else if (isTargets) {
 		elements.targetsNav.setAttribute("aria-current", "page");
 		elements.homeNav.removeAttribute("aria-current");
 		elements.portfolioNav.removeAttribute("aria-current");
+		elements.operationsNav.removeAttribute("aria-current");
 		elements.performanceNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "REBALANCEO INFORMATIVO";
 		elements.pageTitle.textContent = "Composición objetivo";
@@ -230,6 +247,7 @@ function setDashboardView(view, scroll = true) {
 		elements.performanceNav.setAttribute("aria-current", "page");
 		elements.homeNav.removeAttribute("aria-current");
 		elements.portfolioNav.removeAttribute("aria-current");
+		elements.operationsNav.removeAttribute("aria-current");
 		elements.targetsNav.removeAttribute("aria-current");
 		elements.pageEyebrow.textContent = "EVOLUCIÓN MENSUAL";
 		elements.pageTitle.textContent = "Rendimiento mensual";
@@ -1127,7 +1145,6 @@ async function loadPortfolio() {
 		const liquidity = payload.liquidity || [];
 		const companyShares = payload.companyShares || [];
 		portfolioTransactions = Array.isArray(payload.historyTransactions) ? payload.historyTransactions : [];
-		const portfolioWarnings = Array.isArray(payload.warnings) ? payload.warnings : [];
 		monthlyPerformanceLoaded = false;
 		const targetPayload = await requestJson("/api/allocation-targets");
 		allocationTargets = targetPayload.targets || [];
@@ -1143,10 +1160,6 @@ async function loadPortfolio() {
 		renderCompanyShares(companyShares);
 		renderSales(sales);
 		renderTransactionForm(assets);
-		if (portfolioWarnings.length) {
-			elements.notice.textContent = portfolioWarnings.join(" ");
-			elements.notice.classList.remove("hidden");
-		}
 		const quoteDate = payload.quoteUpdatedAt ? new Date(`${payload.quoteUpdatedAt}T12:00:00`).toLocaleDateString("es-AR") : "sin fecha";
 		elements.updated.textContent = `Actualizado ${new Date(payload.updatedAt).toLocaleString("es-AR", { dateStyle: "medium", timeStyle: "short" })} · cotizaciones ${quoteDate} · MEP ${moneyFormatter.format(payload.currentMep)}`;
 		if (!elements.performanceView.hidden) await loadMonthlyPerformance(true);
@@ -1168,6 +1181,7 @@ async function loadPortfolio() {
 elements.refresh.addEventListener("click", loadPortfolio);
 elements.homeNav.addEventListener("click", () => setDashboardView("home"));
 elements.portfolioNav.addEventListener("click", () => setDashboardView("portfolio"));
+elements.operationsNav.addEventListener("click", () => setDashboardView("operations"));
 elements.targetsNav.addEventListener("click", () => {
 	setDashboardView("targets");
 	loadPortfolio();

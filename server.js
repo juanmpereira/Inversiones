@@ -820,7 +820,6 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
   const currentMep = mepHistory.at(-1).rate;
   const transactions = [];
   const symbols = new Map();
-  const warnings = [];
 
   for (const row of getRowsAfterHeader(purchasesRows, purchasesHeader.headerIndex)) {
     const symbol = String(row[purchaseColumn.symbol] || "").trim().toUpperCase();
@@ -839,9 +838,7 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
     const nativeAmount = quantity * unitPrice;
     const costArs = currency === "ARS" ? nativeAmount : nativeAmount * mep;
     const costUsd = currency === "USD" ? nativeAmount : nativeAmount / mep;
-    const storedTarget = parseStoredTargetPrice(targetPriceColumn === null ? "" : row[targetPriceColumn], symbol);
-    const targetPrice = storedTarget.targetPrice;
-    if (storedTarget.warning) warnings.push(storedTarget.warning);
+    const targetPrice = parseStoredTargetPrice(targetPriceColumn === null ? "" : row[targetPriceColumn]);
     transactions.push({ kind: "buy", date, symbol, type, quantity, costArs, costUsd, unitPrice, currency, mep, targetPrice });
     symbols.set(symbol, type);
   }
@@ -1076,7 +1073,6 @@ async function getPortfolioRows(fileId = DRIVE_FILE_ID) {
   return {
     positions: [...positions, ...fci],
     sales,
-    warnings,
     liquidity,
     companyShares,
     historyTransactions: transactions.map(({ kind, date, symbol, type, quantity, unitPrice, currency, costUsd, costArs, proceedsUsd, proceedsArs }) => ({

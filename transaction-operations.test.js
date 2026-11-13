@@ -91,11 +91,8 @@ test("appends XLSX operations after the last populated row, ignoring formatted b
 	assert.equal(getNextDataRowNumber([], 0, [0, 1, 2]), 2);
 });
 
-test("ignores an invalid optional price target without blocking portfolio reads", () => {
-	assert.deepEqual(parseStoredTargetPrice("", "AAPL"), { targetPrice: 0, warning: "" });
-	assert.deepEqual(parseStoredTargetPrice("no es un precio", "APPL"), {
-		targetPrice: 0,
-		warning: "El precio objetivo de APPL no es válido y se ignoró.",
-	});
-	assert.deepEqual(parseStoredTargetPrice("700", "AAPL"), { targetPrice: 700, warning: "" });
+test("silently ignores an invalid optional price target", () => {
+	assert.equal(parseStoredTargetPrice(""), 0);
+	assert.equal(parseStoredTargetPrice("no es un precio"), 0);
+	assert.equal(parseStoredTargetPrice("700"), 700);
 });

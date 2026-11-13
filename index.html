@@ -106,6 +106,7 @@
       <nav class="view-nav" aria-label="Navegación principal">
         <button class="view-nav-button active" id="home-nav" type="button" aria-current="page">Inicio</button>
         <button class="view-nav-button" id="portfolio-nav" type="button">Mi cartera</button>
+        <button class="view-nav-button" id="operations-nav" type="button">Operaciones</button>
         <button class="view-nav-button" id="targets-nav" type="button">Composición objetivo</button>
         <button class="view-nav-button" id="performance-nav" type="button">Rendimiento mensual</button>
       </nav>
@@ -171,7 +172,7 @@
         </section>
       </section>
 
-      <section class="dashboard-view" id="portfolio-view" aria-label="Mi cartera" hidden>
+      <section class="dashboard-view" id="operations-view" aria-label="Operaciones" hidden>
         <section class="panel transaction-panel">
           <div class="panel-heading positions-heading">
             <div>
@@ -210,7 +211,9 @@
           </form>
           <p class="transaction-status" id="transaction-status" role="status" aria-live="polite">La app completará el MEP de acuerdo con la fecha. Revisá los datos: una vez guardada, la operación se agrega a Drive.</p>
         </section>
+      </section>
 
+      <section class="dashboard-view" id="portfolio-view" aria-label="Mi cartera" hidden>
         <section class="panel positions-panel">
           <div class="panel-heading positions-heading">
             <div><p class="eyebrow">TUS POSICIONES</p><h2>Rendimiento por activo</h2><p class="panel-subtitle">Antigüedad promedio de las unidades abiertas; ordenado de mayor a menor rendimiento porcentual.</p></div>

@@ -47,14 +47,11 @@ function validateOperationBody(body, today = new Date().toISOString().slice(0, 1
 	return { kind, date, symbol, quantity, unitPrice, targetPrice, instrumentType };
 }
 
-function parseStoredTargetPrice(value, symbol) {
+function parseStoredTargetPrice(value) {
 	const text = String(value ?? "").trim();
-	if (!text) return { targetPrice: 0, warning: "" };
+	if (!text) return 0;
 	const targetPrice = parseOperationNumber(value);
-	if (targetPrice <= 0) {
-		return { targetPrice: 0, warning: `El precio objetivo de ${symbol} no es válido y se ignoró.` };
-	}
-	return { targetPrice, warning: "" };
+	return targetPrice > 0 ? targetPrice : 0;
 }
 
 function buildOperationRow(columns, values, sheetName) {

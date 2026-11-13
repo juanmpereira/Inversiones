@@ -74,29 +74,29 @@ test("skips dates before an asset's first quote and resumes calculating later", 
 	assert.ok(Math.abs(result.months[0].benchmarkReturnPct - (103 / 102 - 1) * 100) < 1e-8);
 });
 
-test("monthly returns exclude purchases as contributions", () => {
+test("monthly returns exclude purchases as contributions, even when adding many units after a gain", () => {
 	const result = calculateMonthlyPerformance(
 		[
 			transaction("buy", "2026-01-02", "ABC", "Accion USA", 1),
-			transaction("buy", "2026-01-05", "ABC", "Accion USA", 10),
+			transaction("buy", "2026-01-05", "ABC", "Accion USA", 100),
 		],
 		[],
-		quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 100, "2026-01-06": 110 }),
-		new Map([["ABC", quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 100, "2026-01-06": 110 })]]),
+		quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 110, "2026-01-06": 121 }),
+		new Map([["ABC", quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 110, "2026-01-06": 121 })]]),
 	);
 
 	assert.equal(result.months.length, 1);
-	assert.ok(Math.abs(result.months[0].portfolioReturnPct - 10) < 1e-8);
-	assert.ok(Math.abs(result.months[0].benchmarkReturnPct - 10) < 1e-8);
+	assert.ok(Math.abs(result.months[0].portfolioReturnPct - 21) < 1e-8);
+	assert.ok(Math.abs(result.months[0].benchmarkReturnPct - 21) < 1e-8);
 
 	const resultWithTargetPrice = calculateMonthlyPerformance(
 		[
 			{ ...transaction("buy", "2026-01-02", "ABC", "Accion USA", 1), targetPrice: 0 },
-			{ ...transaction("buy", "2026-01-05", "ABC", "Accion USA", 10), targetPrice: 700 },
+			{ ...transaction("buy", "2026-01-05", "ABC", "Accion USA", 100), targetPrice: 700 },
 		],
 		[],
-		quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 100, "2026-01-06": 110 }),
-		new Map([["ABC", quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 100, "2026-01-06": 110 })]]),
+		quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 110, "2026-01-06": 121 }),
+		new Map([["ABC", quoteSeries("USD", { "2026-01-02": 100, "2026-01-05": 110, "2026-01-06": 121 })]]),
 	);
 	assert.deepEqual(resultWithTargetPrice.months, result.months);
 });
