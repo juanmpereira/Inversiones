@@ -40,8 +40,10 @@ const elements = {
 	updated: document.querySelector("#last-updated"),
 	notice: document.querySelector("#notice"),
 	totalCurrent: document.querySelector("#total-current"),
-	totalInvested: document.querySelector("#total-invested"),
+	currentInvestmentsValue: document.querySelector("#current-investments-value"),
+	openInvestmentsDetail: document.querySelector("#open-investments-detail"),
 	cumulativeGain: document.querySelector("#cumulative-gain"),
+	cumulativeGainTooltip: document.querySelector("#cumulative-gain-tooltip"),
 	holdingsCount: document.querySelector("#holdings-count"),
 	priceTargetAlerts: document.querySelector("#price-target-alerts"),
 	priceTargetAlertList: document.querySelector("#price-target-alert-list"),
@@ -352,6 +354,7 @@ async function logout() {
 
 function renderSummary(assets, sales, liquidity, companyShares) {
 	const totalInvestedUsd = roundMoney(assets.reduce((sum, asset) => sum + asset.costUsd, 0));
+	const currentInvestmentsUsd = roundMoney(assets.reduce((sum, asset) => sum + asset.currentValueUsd, 0));
 	const totalCurrentUsd = roundMoney(
 		assets.reduce((sum, asset) => sum + asset.currentValueUsd, 0) +
 		liquidity.reduce((sum, item) => sum + item.currentValueUsd, 0) +
@@ -373,9 +376,14 @@ function renderSummary(assets, sales, liquidity, companyShares) {
 
 	elements.totalCurrent.textContent = formatUSD(totalCurrentUsd);
 	elements.holdingsCount.textContent = `${formatARS(totalCurrentArs)} · inversiones, efectivo y empresa`;
-	elements.totalInvested.textContent = formatUSD(totalInvestedUsd);
+	elements.currentInvestmentsValue.textContent = formatUSD(currentInvestmentsUsd);
+	const unrealizedSign = unrealizedUsd >= 0 ? "+" : "−";
+	elements.openInvestmentsDetail.textContent = `Invertido ${formatUSD(totalInvestedUsd)} · Ganancia abierta ${unrealizedSign}${formatUSD(Math.abs(unrealizedUsd))}`;
+	applySignClass(elements.openInvestmentsDetail, unrealizedUsd);
 	elements.cumulativeGain.textContent = formatUSD(cumulativeUsd);
 	applySignClass(elements.cumulativeGain, cumulativeUsd);
+	const realizedSign = realizedUsd >= 0 ? "+" : "−";
+	elements.cumulativeGainTooltip.textContent = `Ganancia abierta: ${unrealizedSign}${formatUSD(Math.abs(unrealizedUsd))} + Ganancia de ventas realizadas: ${realizedSign}${formatUSD(Math.abs(realizedUsd))} = Ganancia total: ${formatUSD(cumulativeUsd)}.`;
 	elements.cumulativeGain.nextElementSibling.textContent = `Equivalente: ${formatARS(cumulativeArs)}`;
 
 	if (bestReturn) {

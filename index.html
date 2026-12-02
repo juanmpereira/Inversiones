@@ -138,12 +138,18 @@
             <div class="metric-foot" id="holdings-count">Esperando datos de la hoja</div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">Invertido · USD <span class="metric-icon">↗</span></div>
-            <div class="metric-value" id="total-invested">—</div>
-            <div class="metric-foot">Costo de las inversiones que seguís teniendo</div>
+            <div class="metric-label">Inversiones abiertas · USD <span class="metric-icon">◉</span></div>
+            <div class="metric-value" id="current-investments-value">—</div>
+            <div class="metric-foot" id="open-investments-detail">Invertido — · Ganancia abierta —</div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">Ganancia total · USD <span class="metric-icon">Σ</span></div>
+            <div class="metric-label">
+              <span>Ganancia total · USD</span>
+              <button class="metric-tooltip-trigger" id="cumulative-gain-tooltip-trigger" type="button" aria-label="Ver desglose de ganancia total" aria-describedby="cumulative-gain-tooltip">
+                <span class="metric-icon" aria-hidden="true">Σ</span>
+                <span class="metric-tooltip" id="cumulative-gain-tooltip" role="tooltip">Ganancia abierta + ganancia de ventas realizadas = ganancia total.</span>
+              </button>
+            </div>
             <div class="metric-value" id="cumulative-gain">—</div>
             <div class="metric-foot" id="cumulative-gain-foot">Posiciones abiertas + ventas realizadas</div>
           </article>
