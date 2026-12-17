@@ -107,7 +107,7 @@
         <button class="view-nav-button active" id="home-nav" type="button" aria-current="page">Inicio</button>
         <button class="view-nav-button" id="portfolio-nav" type="button">Mi cartera</button>
         <button class="view-nav-button" id="operations-nav" type="button">Operaciones</button>
-        <button class="view-nav-button" id="targets-nav" type="button">Composición objetivo</button>
+        <button class="view-nav-button" id="targets-nav" type="button">Calculadora</button>
         <button class="view-nav-button" id="performance-nav" type="button">Rendimiento mensual</button>
       </nav>
 
@@ -275,43 +275,72 @@
         </section>
       </section>
 
-      <section class="dashboard-view" id="allocation-target-view" aria-label="Composición objetivo" hidden>
+      <section class="dashboard-view" id="allocation-target-view" aria-label="Calculadora" hidden>
         <section class="panel targets-panel">
           <div class="panel-heading positions-heading">
             <div>
-              <p class="eyebrow">REBALANCEO INFORMATIVO</p>
-              <h2>Definí cómo querés distribuir tu cartera</h2>
-              <p class="panel-subtitle">Asigná un porcentaje a cada activo y a liquidez. Los objetivos deben sumar 100%.</p>
+              <p class="eyebrow">OBJETIVO DE CARTERA</p>
+              <h2>¿Qué peso querés para un CEDEAR?</h2>
+              <p class="panel-subtitle">Calculá cuántas unidades comprar para que un CEDEAR represente el porcentaje que elegís.</p>
             </div>
           </div>
-          <p class="target-calculator-note">El cálculo usa posiciones cotizables y toda la liquidez disponible en la hoja. Sugiere unidades enteras y muestra el precio en la moneda de compra (ARS para CEDEARs, USD para acciones de EE. UU.). No incluye FCI ni acciones de Empresa, no modifica tu hoja ni considera comisiones, impuestos o reglas de tu broker.</p>
-          <div class="target-total" aria-live="polite">
-            <span>Valor considerado <strong id="target-portfolio-value">—</strong></span>
-            <span>Porcentaje asignado <strong id="target-percent-total">0,00%</strong></span>
-            <span><span id="target-percent-remaining-label">Falta para completar</span> <strong id="target-percent-remaining">100,00%</strong></span>
-          </div>
-          <form class="target-add-form" id="target-add-form">
-            <label for="target-symbol-input">Agregar un activo</label>
-            <input id="target-symbol-input" name="symbol" type="text" maxlength="20" placeholder="Símbolo (por ejemplo, AAPL)" autocomplete="off" required>
-            <label class="visually-hidden" for="target-instrument-type">Tipo de activo</label>
-            <select id="target-instrument-type" name="instrumentType">
-              <option value="CEDEAR">CEDEAR · cotiza en pesos</option>
-              <option value="Acción EEUU">Acción en USD</option>
-            </select>
-            <button class="refresh-button" id="add-target-asset-button" type="submit">Agregar</button>
+          <p class="target-calculator-note">Se toma el precio actual del CEDEAR en ARS y el valor actual de tus inversiones, sin contar la liquidez. El resultado usa unidades enteras y es una estimación; no registra compras ni incluye comisiones.</p>
+          <form class="calculator-form" id="cedear-target-form">
+            <label for="cedear-target-symbol">CEDEAR</label>
+            <input id="cedear-target-symbol" name="symbol" type="text" maxlength="20" placeholder="Ej.: AAPL" list="cedear-symbol-options" autocomplete="off" required>
+            <datalist id="cedear-symbol-options"></datalist>
+            <label for="cedear-target-percent">Peso objetivo</label>
+            <div class="calculator-percent-input"><input id="cedear-target-percent" name="targetPercent" type="number" min="0.01" max="99.99" step="0.01" placeholder="Ej.: 10" required><span>%</span></div>
+            <button class="target-calculate-button" id="calculate-cedear-target" type="submit">Calcular compra</button>
           </form>
-          <div class="table-wrap">
-            <table class="target-table">
-              <thead><tr><th>Activo</th><th>Instrumento</th><th>Valor actual</th><th>Peso actual</th><th>Objetivo</th><th>Valor objetivo</th><th>Sugerencia</th><th></th></tr></thead>
-              <tbody id="allocation-targets-body"><tr><td colspan="8" class="empty-state">Cargando activos…</td></tr></tbody>
-            </table>
+          <p class="target-status" id="cedear-target-status" role="status" aria-live="polite">Elegí un CEDEAR y el porcentaje que querés alcanzar.</p>
+          <div class="cedear-target-result" id="cedear-target-result" hidden>
+            <div><span>Precio actual considerado</span><strong id="cedear-target-price">—</strong><small id="cedear-target-quote-date"></small></div>
+            <div><span>Compra estimada</span><strong id="cedear-target-units">—</strong><small id="cedear-target-cost">—</small></div>
+            <div><span>Peso estimado después de comprar</span><strong id="cedear-target-projected-weight">—</strong></div>
           </div>
-          <div class="target-actions">
-            <p class="target-status" id="target-status" role="status" aria-live="polite">Distribuí los porcentajes hasta sumar 100%.</p>
+        </section>
+
+        <section class="panel targets-panel simulation-panel">
+          <div class="panel-heading positions-heading">
             <div>
-              <button class="refresh-button" id="save-targets-button" type="button" disabled>Guardar porcentajes</button>
-              <button class="target-calculate-button" id="calculate-targets-button" type="button" disabled>Calcular rebalanceo</button>
+              <p class="eyebrow">SIMULACIÓN</p>
+              <h2>Probá varias compras</h2>
+              <p class="panel-subtitle">Ingresá CEDEARs, cantidades y precios para comparar la distribución actual con la simulada.</p>
             </div>
+          </div>
+          <p class="target-calculator-note">Podés agregar una o varias compras. Los precios se ingresan en ARS; la comparación de inversiones se muestra en USD al MEP actual y no incluye liquidez. Es solo una simulación: no modifica tus datos.</p>
+          <form id="purchase-simulation-form">
+            <div class="simulation-purchases" id="simulation-purchases"></div>
+            <div class="simulation-actions">
+              <button class="refresh-button" id="add-simulation-purchase" type="button">+ Agregar CEDEAR</button>
+              <button class="target-calculate-button" type="submit">Simular distribución</button>
+            </div>
+          </form>
+          <p class="target-status" id="simulation-status" role="status" aria-live="polite">Agregá las compras que querés probar.</p>
+          <div class="simulation-results" id="simulation-results" hidden>
+            <article class="simulation-chart-panel">
+              <h3>Tu cartera actual</h3>
+              <div class="allocation-content">
+                <div class="donut-wrap">
+                  <div class="donut" id="simulation-current-chart" role="img" aria-label="Distribución actual de la cartera">
+                    <div class="donut-hole"><strong id="simulation-current-total">—</strong><span>USD</span></div>
+                  </div>
+                </div>
+                <div class="legend" id="simulation-current-legend"></div>
+              </div>
+            </article>
+            <article class="simulation-chart-panel">
+              <h3>Después de las compras</h3>
+              <div class="allocation-content">
+                <div class="donut-wrap">
+                  <div class="donut" id="simulation-projected-chart" role="img" aria-label="Distribución simulada de la cartera">
+                    <div class="donut-hole"><strong id="simulation-projected-total">—</strong><span>USD</span></div>
+                  </div>
+                </div>
+                <div class="legend" id="simulation-projected-legend"></div>
+              </div>
+            </article>
           </div>
         </section>
       </section>
