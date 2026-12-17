@@ -538,19 +538,27 @@ async function calculateCedearTarget(event) {
 			currentValueUsd,
 			quote.currentPrice / calculatorMep,
 			targetPercent,
+			heldAsset ? Math.floor(heldAsset.quantity) : Infinity,
 		);
 		elements.cedearTargetPrice.textContent = formatARS(quote.currentPrice);
 		elements.cedearTargetQuoteDate.textContent = quote.quoteDate ? `Cotización: ${quote.quoteDate}` : "Cotización actual";
-		elements.cedearTargetUnits.textContent = `${numberFormatter.format(result.units)} ${result.units === 1 ? "unidad" : "unidades"}`;
-		elements.cedearTargetCost.textContent = `Costo estimado: ${formatARS(result.units * quote.currentPrice)} (≈ ${formatUSD(result.purchaseValueUsd)})`;
+		elements.cedearTargetUnits.textContent = result.action === "hold"
+			? "No hace falta operar"
+			: `${result.action === "buy" ? "Comprar" : "Vender"} ${numberFormatter.format(result.units)} ${result.units === 1 ? "unidad" : "unidades"}`;
+		elements.cedearTargetCost.textContent = result.action === "hold"
+			? `Peso actual: ${formatPercent(result.projectedWeight)}`
+			: `${result.action === "buy" ? "Costo" : "Ingreso"} estimado: ${formatARS(result.tradeValueUsd * calculatorMep)} (≈ ${formatUSD(result.tradeValueUsd)})`;
 		elements.cedearTargetProjectedWeight.textContent = formatPercent(result.projectedWeight);
 		elements.cedearTargetResult.hidden = false;
-		setCalculatorStatus(
-			elements.cedearTargetStatus,
-			result.units
-				? `Para llegar al menos al ${formatPercent(targetPercent)} de la cartera, comprarías ${numberFormatter.format(result.units)} unidades de ${symbol}. Se redondea hacia arriba a unidades enteras.`
-				: `${symbol} ya representa ${formatPercent(result.projectedWeight)} de la cartera, por encima del objetivo. Para llegar al peso indicado habría que vender, no comprar.`,
-		);
+		if (result.action === "buy") {
+			setCalculatorStatus(elements.cedearTargetStatus, `Para llegar al menos al ${formatPercent(targetPercent)} de la cartera, comprarías ${numberFormatter.format(result.units)} unidades de ${symbol}. Se redondea hacia arriba a unidades enteras.`);
+		} else if (result.action === "sell") {
+			setCalculatorStatus(elements.cedearTargetStatus, result.limited
+				? `Tenés ${numberFormatter.format(heldAsset.quantity)} unidades disponibles; venderías todas para acercarte al objetivo, pero no alcanzarías exactamente el ${formatPercent(targetPercent)}.`
+				: `Para llegar al menos al ${formatPercent(targetPercent)} de la cartera, venderías ${numberFormatter.format(result.units)} unidades de ${symbol}. Se redondea hacia arriba a unidades enteras.`);
+		} else {
+			setCalculatorStatus(elements.cedearTargetStatus, `${symbol} ya representa ${formatPercent(result.projectedWeight)} de la cartera, exactamente el objetivo.`);
+		}
 	} catch (error) {
 		setCalculatorStatus(elements.cedearTargetStatus, error.message, true);
 	} finally {

@@ -51,23 +51,40 @@ function getAllocationChartRows(rows, limit = 20) {
 	return visibleRows.sort((a, b) => b.currentValueUsd - a.currentValueUsd);
 }
 
-function calculateUnitsToReachWeight(portfolioValueUsd, currentValueUsd, unitPriceUsd, targetPercent) {
+function calculateUnitsToReachWeight(portfolioValueUsd, currentValueUsd, unitPriceUsd, targetPercent, availableUnits = Infinity) {
 	if (![portfolioValueUsd, currentValueUsd, unitPriceUsd, targetPercent].every(Number.isFinite)
-		|| portfolioValueUsd <= 0 || currentValueUsd < 0 || unitPriceUsd <= 0 || targetPercent <= 0 || targetPercent >= 100) {
+		|| portfolioValueUsd <= 0 || currentValueUsd < 0 || unitPriceUsd <= 0 || targetPercent <= 0 || targetPercent >= 100
+		|| !Number.isFinite(availableUnits) && availableUnits !== Infinity || availableUnits < 0) {
 		throw new Error("Los valores para calcular el objetivo no son válidos.");
 	}
 	const targetFraction = targetPercent / 100;
 	const currentWeight = currentValueUsd / portfolioValueUsd;
-	if (currentWeight >= targetFraction) {
-		return { units: 0, purchaseValueUsd: 0, projectedWeight: currentWeight * 100 };
+	if (Math.abs(currentWeight - targetFraction) < 1e-10) {
+		return { action: "hold", units: 0, tradeValueUsd: 0, projectedWeight: currentWeight * 100 };
 	}
-	const exactUnits = ((targetFraction * portfolioValueUsd) - currentValueUsd) / (unitPriceUsd * (1 - targetFraction));
-	const units = Math.max(0, Math.ceil(exactUnits - 1e-10));
-	const purchaseValueUsd = units * unitPriceUsd;
+	if (currentWeight < targetFraction) {
+		const exactUnits = ((targetFraction * portfolioValueUsd) - currentValueUsd) / (unitPriceUsd * (1 - targetFraction));
+		const units = Math.max(0, Math.ceil(exactUnits - 1e-10));
+		const tradeValueUsd = units * unitPriceUsd;
+		return {
+			action: "buy",
+			units,
+			tradeValueUsd,
+			projectedWeight: ((currentValueUsd + tradeValueUsd) / (portfolioValueUsd + tradeValueUsd)) * 100,
+		};
+	}
+	const exactUnits = (currentValueUsd - (targetFraction * portfolioValueUsd)) / (unitPriceUsd * (1 - targetFraction));
+	const requiredUnits = Math.max(0, Math.ceil(exactUnits - 1e-10));
+	const units = Math.min(availableUnits, requiredUnits);
+	const tradeValueUsd = units * unitPriceUsd;
 	return {
+		action: "sell",
 		units,
-		purchaseValueUsd,
-		projectedWeight: ((currentValueUsd + purchaseValueUsd) / (portfolioValueUsd + purchaseValueUsd)) * 100,
+		tradeValueUsd,
+		limited: units < requiredUnits,
+		projectedWeight: tradeValueUsd >= currentValueUsd || tradeValueUsd >= portfolioValueUsd
+			? 0
+			: ((currentValueUsd - tradeValueUsd) / (portfolioValueUsd - tradeValueUsd)) * 100,
 	};
 }
 

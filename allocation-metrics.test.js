@@ -63,9 +63,21 @@ test("allocation chart only groups assets beyond the first twenty", () => {
 
 test("target purchase units account for the portfolio value added by the purchase", () => {
 	const target = calculateUnitsToReachWeight(1000, 100, 10, 20);
+	assert.equal(target.action, "buy");
 	assert.equal(target.units, 13);
 	assert.ok(target.projectedWeight >= 20);
-	assert.equal(calculateUnitsToReachWeight(1000, 250, 10, 20).units, 0);
+	assert.equal(calculateUnitsToReachWeight(1000, 200, 10, 20).action, "hold");
+	assert.equal(calculateUnitsToReachWeight(1000, 250, 10, 20).action, "sell");
+});
+
+test("target sale units account for the portfolio value removed by the sale", () => {
+	const target = calculateUnitsToReachWeight(1000, 450, 10, 40, 50);
+	assert.equal(target.action, "sell");
+	assert.equal(target.units, 9);
+	assert.ok(target.projectedWeight <= 40);
+	const limited = calculateUnitsToReachWeight(1000, 450, 10, 40, 5);
+	assert.equal(limited.units, 5);
+	assert.ok(limited.projectedWeight > 40);
 });
 
 test("purchase simulation updates existing assets, adds new assets, and converts ARS to USD", () => {

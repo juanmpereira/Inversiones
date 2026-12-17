@@ -281,7 +281,7 @@
             <div>
               <p class="eyebrow">OBJETIVO DE CARTERA</p>
               <h2>¿Qué peso querés para un CEDEAR?</h2>
-              <p class="panel-subtitle">Calculá cuántas unidades comprar para que un CEDEAR represente el porcentaje que elegís.</p>
+              <p class="panel-subtitle">Calculá cuántas unidades comprar o vender para que un CEDEAR represente el porcentaje que elegís.</p>
             </div>
           </div>
           <p class="target-calculator-note">Se toma el precio actual del CEDEAR en ARS y el valor actual de tus inversiones, sin contar la liquidez. El resultado usa unidades enteras y es una estimación; no registra compras ni incluye comisiones.</p>
@@ -291,12 +291,12 @@
             <datalist id="cedear-symbol-options"></datalist>
             <label for="cedear-target-percent">Peso objetivo</label>
             <div class="calculator-percent-input"><input id="cedear-target-percent" name="targetPercent" type="number" min="0.01" max="99.99" step="0.01" placeholder="Ej.: 10" required><span>%</span></div>
-            <button class="target-calculate-button" id="calculate-cedear-target" type="submit">Calcular compra</button>
+            <button class="target-calculate-button" id="calculate-cedear-target" type="submit">Calcular</button>
           </form>
           <p class="target-status" id="cedear-target-status" role="status" aria-live="polite">Elegí un CEDEAR y el porcentaje que querés alcanzar.</p>
           <div class="cedear-target-result" id="cedear-target-result" hidden>
             <div><span>Precio actual considerado</span><strong id="cedear-target-price">—</strong><small id="cedear-target-quote-date"></small></div>
-            <div><span>Compra estimada</span><strong id="cedear-target-units">—</strong><small id="cedear-target-cost">—</small></div>
+            <div><span>Operación estimada</span><strong id="cedear-target-units">—</strong><small id="cedear-target-cost">—</small></div>
             <div><span>Peso estimado después de comprar</span><strong id="cedear-target-projected-weight">—</strong></div>
           </div>
         </section>
